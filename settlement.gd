@@ -266,6 +266,11 @@ func vision(u):
  var base_chance=.008+service+.014*a.tech[4]+minf(.08,(u.get("level",1)-1)*.018+u.xp*.001)+(.055 if battle else 0)+(.02 if u.morale>85 else 0)+(.018 if a.policy in [2,6] else 0)+u.fortune
  if u.get("elite",false):base_chance*=2.0
  u.chance=minf(.64 if u.get("elite",false) else .32,base_chance)
+ # 愿望瞬间：残血守城或对抗执政/深渊时，神之眼觉醒概率 ×3（上限 75%）。
+ var wish=false
+ if u.hp<float(u.maxhp)*0.4:wish=true
+ elif s.t-float(u.get("hit_at",-99.0))<2.0 and (int(s.get("bosses",0))>0 or float(u.get("angry",0.0))>s.t):wish=true
+ if wish:u.chance=minf(.75,u.chance*3.0)
  if randf()<u.chance:
   g.awaken(u)
   u.em+=45

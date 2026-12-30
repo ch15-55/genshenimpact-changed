@@ -62,6 +62,7 @@ const EVENTS=[
  {id="nail_warn",title="天钉共振预警",min=2,text="观测台预警：天钉正在共振，终局攻势或将提前到来。",opts=[["提前稳固天钉（-15 矿石）","削弱终局 Boss 首波血量 8%"],["静观其变","无消耗"]]}
 ]
 var battle=preload("res://combat.gd").new()
+var story=preload("res://story_events.gd").new()
 var boss_alive=[false,false,false,false,false]
 var by_id={}
 var local_targets={}
@@ -166,6 +167,7 @@ func init_session():
  # Restore shared references after binary deserialization.
  s.expedition=s.spots.filter(func(z):return z.kind=="ruin")
  battle.bind(self)
+ story.bind(self)
  for u in s.units:battle.check_rank(u)
  industry.g=self
  towns.bind(self)
@@ -332,6 +334,8 @@ func war(a,b):return pair(a,b) in s.wars
 func enemy(a,b):
  if a==b:return false
  if s.route==2 and (a==s.who or b==s.who):return (b if a==s.who else a)!=9
+ if ((a==s.who and b==6) or (b==s.who and a==6)) and s.t<float(s.get("fatui_hostile_until",0.0)) and not (s.who<7 and bool(s.n[6].get("ally",false))):
+  return true
  if a>=8 or b>=8:return true
  return war(a,b)
 func friend(a,b):
@@ -573,14 +577,27 @@ func finish(c,w=null):
    s.built=int(s.get("built",0))+1
    wild.teach("built")
 
+# 愿望瞬间：士兵残血或正在对抗执政/深渊时，觉醒率 ×3（由 settlement.vision 调用）。
+func wish_moment(u):
+ if u.kind!="army" or u.vision:return false
+ if u.hp<float(u.maxhp)*0.4:return true
+ if s.t-float(u.get("hit_at",-99.0))<2.0 and (int(s.get("bosses",0))>0 or float(u.get("angry",0.0))>s.t):return true
+ return false
+
 func awaken(u):
  if u.vision:return
+ var peril=wish_moment(u)
  u.vision=true
  u.element=randi_range(0,6) if u.kind=="army" else (u.f if u.f<7 else u.uid%7)
  u.tag=["苍羽","星砂","苍岚","远松","幽蓝","赤焰","霜弦","星野"][u.f]+str(u.uid)
  u.maxhp+=45
  u.hp+=45
- if u.f==s.who:note(u.tag+" 觉醒了"+ELE[u.element]+"元素神之眼")
+ if peril:
+  u.hp=u.maxhp
+  battle.ward(u,80.0,14.0)
+  note("【愿望瞬间】%s 在绝境中觉醒%s元素神之眼！生命回满并展开护盾"%[u.tag,ELE[u.element]],true,true)
+ elif u.f==s.who:
+  note(u.tag+" 觉醒了"+ELE[u.element]+"元素神之眼",false,true)
 
 func capture(c,f):
  c.damage={}
@@ -644,6 +661,7 @@ func capture(c,f):
  if f==8 and not c.get("sacked",false):spawn(8,c.p+Vector2(19,2),"beast")
  if old<8 and homes(old).is_empty() and old!=s.who:s.n[old].ally=false
  note(CAPS[c.idx]+(" 沦为废墟" if f==9 else " 易主 · "+NAMES[f]),true,s.who in [old,f])
+ if c.idx<7 and old<7 and old!=f:story.on_capital_captured(c,old,f)
  if old<8 and homes(old).is_empty():note(NAMES[old]+"最后一城陷落，国家灭亡")
 
 # 城市先供养居民和所属部队，再将余粮投入可跨日累积的人口增长。
@@ -664,7 +682,7 @@ func harvest(c):
  var slots=towns.farm_slots(c)
  var base=slots*minf(1.0,float(hands)/(farms*3))+(25.0*farms+(13 if c.idx<7 else 0)-slots)*minf(1.0,float(hands)/slots)
  var a=s.n[c.f]
- return wild.impairment(c,0)*industry.harvest(c)*base*quality/farms*(1+.10*a.tech[0])*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="harvest" else 1.0)*(.75 if a.policy==4 else (1.25 if a.policy==1 else 1.0))
+ return wild.impairment(c,0)*industry.harvest(c)*base*quality/farms*(1+.10*a.tech[0])*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="harvest" else 1.0)*(.75 if a.policy==4 else (1.25 if a.policy==1 else 1.0))*story.abyss_food_mult()
 func army_rations(c):
  var cost=0
  var capital=seat(c.f)==c.p
@@ -807,6 +825,10 @@ func send(i,what,g=1):
  if war(i,s.who) and what!="议和":
   hint("交战中，只能派遣和谈信使")
   return
+ if what=="购心":
+  if i<0 or i>6 or story.holder(i)!=i:
+   hint("对方并未持有自己的神之心（或已失落、已归还古龙）")
+   return
  if what in ["交好","离间","结盟"]:
   if what=="交好" and s.n[i].get("amity_cd",0)>s.t:
    hint("交好使团尚未归国，%d 天后可再派"%ceili((s.n[i].amity_cd-s.t)/DAY))
@@ -827,7 +849,7 @@ func send(i,what,g=1):
  u.target=i
  u.dest=seat(i)
  u.goods=g
- u.price=price(i,g) if what=="商队" else 0
+ u.price=price(i,g) if what=="商队" else (story.PLAYER_BUY_PRICE if what=="购心" else 0)
  s.diplo=int(s.get("diplo",0))+1
  wild.teach("diplomacy")
  hint(what+"已出发，目的地为"+NAMES[i])
@@ -843,6 +865,9 @@ func deliver(u):
     s.n[u.f].today+=u.price
     note("商队回城，入库 %d 金"%u.price)
   u.hp=0
+  return
+ if u.mission=="购心":
+  story.envoy_arrive(u)
   return
  if homes(i).is_empty():
   u.hp=0
@@ -915,6 +940,7 @@ func hurt(u,v,amount,reaction_hit=false):
  if u.f==9 and v.f==s.who:amount*=1.0-0.07*float(int(s.get("ward",0)))
  if u.f==s.who and v.f==9 and u.kind in ["hero","army"]:amount*=1.0+0.06*float(int(s.get("paper_tier",0)))
  if u.kind=="boss":amount*=maxf(0.5,1.0-0.10*mini(3,int(s.get("seals",0))))
+ if v.kind=="boss" and v.job==4 and v.hp>0:amount*=story.final_damage_mult(u,v)
  if v.get("wither",0.0)>s.t:amount*=1.2
  if amount>0:v.hit_at=s.t
  wild.contact(u,v,amount)
@@ -953,6 +979,7 @@ func hurt(u,v,amount,reaction_hit=false):
   s.loss+=32
   note(NAMES[v.f]+"拓城队遇袭覆灭",true,v.f==s.who)
  if v.kind=="den" and not v.get("cave",false):clear_nest(v,u.f)
+ if v.kind=="envoy":story.fatui_killed(v,u)
  if u.kind=="hero" and s.who==7:battle.heal(u,48)
  if v.kind=="boss":
   if u.f==s.who:s.bosses_killed=int(s.get("bosses_killed",0))+1
@@ -1034,6 +1061,9 @@ func actor(u,dt,dir,run):
     return
    if u.kind=="cart":walk(u,roads.cart_target(u),dt,trade.SPEED)
    else:
+    if u.get("wait_at",false):
+     u.walk=false
+     return
     if u.p.distance_to(u.dest)<60:
      if u.back:u.dest=seat(u.f)
      elif not homes(u.target).is_empty():u.dest=seat(u.target)
@@ -1114,6 +1144,8 @@ func interact(z):
    z.done=true
    s.seals=mini(3,int(s.get("seals",0))+1)
    note(PORT[i]+"传送门已封印 · 天钉 %d/3，终局 Boss 伤害 -%d%%"%[s.seals,s.seals*10])
+   story.add_abyss(-5.0,"封印天钉传送门")
+   story.nudge_awaken(-0.03,"封印天钉")
   return true
  z.done=true
  if z.kind=="box":
@@ -1173,7 +1205,8 @@ func choose(k):
   note("拒绝天理 · 准备迎战")
 
 func phase():
- var ratio=float(s.t)/s.limit
+ var lim=story.awaken_limit()
+ var ratio=float(s.t)/lim
  var stage=int(ratio>=.2)+int(ratio>=.5)+int(ratio>=.8)+int(ratio>=1)
  if stage!=s.era:
   s.era=stage
@@ -1198,8 +1231,9 @@ func phase():
      squad.element=randi_range(0,6)
      count+=1
     if count>0:note("联盟先遣队已到达 · %d 支部队随你参战"%count)
+    story.final_guardians()
  if stage<4:return
- var elapsed=s.t-s.limit
+ var elapsed=s.t-lim
  if elapsed>=s.waves:
   s.waves=elapsed+(12 if alive(0) else 21)
   for z in s.spots:
@@ -1216,7 +1250,7 @@ func phase():
   # 每 1.5 个游戏日降临一位执政；上一位被击破后最快 0.75 日提前触发。
   var due=(s.bosses+1)*1.5*DAY
   if s.bosses>0 and s.get("boss_clear",-1)>=0:
-   due=minf(due,(s.boss_clear-s.limit)+0.75*DAY)
+   due=minf(due,(s.boss_clear-lim)+0.75*DAY)
   if elapsed>=due:
    var i=s.bosses
    var p=pos(atlas.nail[i%3])
@@ -1269,6 +1303,7 @@ func tick(dt,dir=Vector2.ZERO,run=false):
    day_end()
    s.grow_index=0
    migration_routes()
+   story.tick_day()
   court.housekeep()
   supply()
   battle.second()
@@ -1294,6 +1329,7 @@ func tick(dt,dir=Vector2.ZERO,run=false):
   wild.explore()
  wild.guide(dt)
  battle.step(dt)
+ story.tick(dt)
  var busy=s.units.size()>350
  var lane=roundi(s.t*20)&1
  for u in s.units:
@@ -1511,6 +1547,8 @@ func clear_nest(v,f):
   if f==s.who:
    credit(v.job,3,28*credit_mult())
    me.r[0]+=65
+   story.add_abyss(-8.0,"清剿深渊传送门")
+   story.nudge_awaken(-0.02,"清剿深渊传送门")
   if f==s.who or v.job==s.who:note(NAMES[v.job]+"深渊传送门瓦解 · 全国满意度 +32")
  else:
   for c in s.cities:
