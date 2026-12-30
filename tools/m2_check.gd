@@ -330,7 +330,7 @@ func _run():
 	scene.shift_down_at = -1.0
 	scene.time = 2.00; scene._input(ev_press)
 	scene.time = 2.05; scene._input(ev_rel)
-	check("纯短按 Shift 仍可元素闪避", hero.dash_cd > s.t and hero.stamina < 100.0, "cd=%.2f sta=%.0f" % [hero.dash_cd, hero.stamina])
+	check("纯短按 Shift 仍可元素闪避（无限体力：不消耗体力，冷却 1.3s）", hero.dash_cd > s.t and is_equal_approx(hero.dash_cd, s.t + 1.3) and is_equal_approx(hero.stamina, 100.0), "cd=%.2f sta=%.0f" % [hero.dash_cd, hero.stamina])
 	# 底部编队卡坐标复查
 	var fc = Rect2(984, 629, 44, 24)
 	var oc = Rect2(1032, 629, 56, 24)
@@ -358,31 +358,36 @@ func _run():
 	scene.command("v:build")
 	check("城市建设页返回选城(v:build)", scene.tab == 23)
 	scene.desk_action("v:science", s.cities[0])
-	check("左侧科研：打开选城列表(tab=24)", scene.tab == 24)
-	scene.desk_action("v:visit:0", s.cities[0])
-	check("选城后进入科研与学者页(sub=2)", scene.tab == 0 and scene.sub == 2)
-	scene.command("v:science")
-	check("科研与学者页返回选城(v:science)", scene.tab == 24)
-	scene.remote_active = false; scene.observing = false; scene.hall = -1; scene.tab = -1
+	check("左侧科研：直接打开全局科技树(tab=32，不再经选城页)", scene.tab == 32)
+	scene.tab = -1; scene.remote_active = false; scene.observing = false; scene.hall = -1
 	scene.desk_action("v:talents", s.cities[0])
-	check("左侧人才：进入议政厅人才页", scene.tab == 7 and scene.chamber == 0 and scene.remote_active)
+	check("左侧人才：进入人才列传(tab=7, chamber=0, 远程)", scene.tab == 7 and scene.chamber == 0 and scene.remote_active)
+	check("国策 / 国策路线 / 城市委托已彻底删除", not scene.has_method("policies") and not scene.has_method("doctrines") and not scene.has_method("mandates") and not scene.court.has_method("active"))
 	scene.command("cab2")
-	check("远程进入国策路线（不再被 capital_right 误拦）", scene.tab == 7 and scene.chamber == 2)
+	check("旧国策路线按钮不再生效", scene.tab == 7 and scene.chamber == 0)
 	scene.observing = false; scene.remote_active = false; scene.hall = -1; scene.tab = -1
 	scene.command("policies")
-	check("不在首都市政厅时不可打开日常国策", scene.tab != 13)
+	check("旧日常国策按钮不再打开 tab=13", scene.tab != 13)
 	scene.city = 0; scene.hall = 0; scene.observing = false; hero.p = s.cities[0].p; hero.dest = hero.p
 	scene.command("municipal")
 	check("首都市政厅页(tab=8)且 capital_right 生效", scene.tab == 8 and scene.capital_right())
 	scene.command("policies")
-	check("首都市政厅可进入日常国策", scene.tab == 13)
+	check("首都市政厅不再进入日常国策", scene.tab == 8)
 	scene.command("doctrine")
-	check("国策路线可从日常国策页进入", scene.tab == 7 and scene.chamber == 2)
-	scene.command("delegate")
-	check("城市委托页可打开", scene.tab == 7 and scene.chamber == 1)
+	check("首都市政厅不再进入国策路线", scene.tab == 8)
+	scene.tab = -1
+	scene.desk_action("v:cities", s.cities[0])
+	check("左侧城市：打开城市方针面板(tab=33)", scene.tab == 33)
 	scene.district = 0
-	scene.deliberate("manage", 0)
-	check("委托页「进入城政」→ 该城市政厅", scene.tab == 8 and scene.city == 0)
+	scene.macro_action("policy_set:2", s.cities[0])
+	check("城市方针面板可切换 7 种统一方针", int(s.cities[0].policy) == 2 and scene.tab == 33)
+	scene.macro_action("policy_build:0", s.cities[0])
+	check("方针页「进入本城建设」→ 城市建设页", scene.tab == 0 and scene.sub == 0 and scene.remote_active)
+	scene.desk_action("v:army", s.cities[0])
+	check("左侧军队：打开全国军务-征募与雇佣(tab=2, army_tab=0)", scene.tab == 2 and scene.army_tab == 0)
+	scene.tab = -1; scene.observing = false; scene.remote_active = false; scene.hall = -1
+	# 旧城市委托字段已迁移/清理
+	check("城市状态统一为 policy 字段", s.cities[0].has("policy") and not s.cities[0].has("plan") and not s.cities[0].has("focus"))
 
 	print("== 难度 / 无尽 / 旧档兼容 ==")
 	scene.diff_id = 2; scene.endless_sel = true; scene.id = 0; scene.length_id = 0

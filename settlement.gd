@@ -57,6 +57,7 @@ func bonus(k,t):
  if good(k,t):return "   产出 +30%"
  return ""
 func name(k):
+ if k>=100:return "首都奇观"
  return g.BUILD[k] if k<10 else g.TROOP[k-10]
 func places(c,k):
  var a=[]
@@ -173,7 +174,7 @@ func shift(c):
    continue
   a.work+=1
   if not a.vision and a.work%30==0:
-   a.chance=clampf(.0015+a.fortune+a.work*.000009+(s.n[c.f].tech[4]*.001 if c.f<8 else 0),.001,.045)
+   a.chance=clampf(.0015+a.fortune+a.work*.000009+(g.tech_tree.resident_awaken_bonus(c.f) if c.f<8 else 0),.001,.045)
    if randf()<a.chance:
     a.vision=true
     if c.f==s.who:g.note(g.CAPS[c.idx]+" · 居民 #%d 觉醒神之眼，岗位效率 +65%%"%a.id,false)
@@ -205,15 +206,17 @@ func farm_slots(c):
 func balance(c,a):
  # 预留换班人口。平民生产不再等同于名义岗位。
  var low=a.r[1]<maxf(60,a.demand*g.DAY*2) or c.stock[1]<2*c.pop
- var farm=mini(farm_slots(c),ceili(c.pop*(.60 if low or a.policy==4 or c.focus==1 else (.38 if c.focus==2 else .44))))
+ # 农业产粮方针保证农工比例；工业产能方针压低农工占比。
+ var farm=mini(farm_slots(c),ceili(c.pop*(.60 if low or c.policy==2 else (.38 if c.policy==3 else .44))))
  for k in 3:
   if c.build[k]==0:c.workers[k]=0
- var cap=maxi(1,int(c.pop*(.72 if c.focus==3 else .80)))
+ # 军事要塞方针压缩总在岗比例，给练兵留人。
+ var cap=maxi(1,int(c.pop*(.72 if c.policy==4 else .80)))
  while c.workers[0]+c.workers[1]+c.workers[2]>cap:
   var k=1 if c.workers[1]>=c.workers[2] else 2
   if c.workers[k]==0:k=0
   c.workers[k]-=1
- if c.focus!=1 and not low and a.cover>3*g.DAY and c.prior==0 and c.workers[0]>ceili(c.pop*.44) and int(s.t)%6==0:
+ if c.policy!=2 and not low and a.cover>3*g.DAY and c.prior==0 and c.workers[0]>ceili(c.pop*.44) and int(s.t)%6==0:
   c.workers[0]-=1
   var dst=1 if c.workers[1]<c.workers[2] else 2
   if c.build[dst]>0:c.workers[dst]+=1
@@ -251,7 +254,8 @@ func provisions():
   a.demand+=(g.troops(f).size()*3.0+g.trade.extras(f))/g.DAY
   a.cover=a.r[1]/maxf(.01,a.demand)
 func refine(c,a):
- if c.f!=s.who or a.tech[1]<3 or c.live[2]<=0:return
+ # 晶核工坊（ind_3）替代旧 tech[1]>=3：在岗冶矿厂每 5 天产出 1 枚元素结晶。
+ if c.f!=s.who or not g.tech_tree.crystal_unlocked(c.f) or c.live[2]<=0:return
  a.ore_progress+=mini(c.live[2],c.build[2])
  while a.ore_progress>=5*g.DAY:
   a.ore_progress-=5*g.DAY
@@ -265,7 +269,7 @@ func vision(u):
  var a=s.n[u.f]
  var battle=u.angry+12>s.t and u.angry>0
  var service=minf(.025,(s.t-u.born)*.00004)
- var base_chance=.008+service+.014*a.tech[4]+minf(.08,(u.get("level",1)-1)*.018+u.xp*.001)+(.055 if battle else 0)+(.02 if u.morale>85 else 0)+(.018 if a.policy in [2,6] else 0)+u.fortune
+ var base_chance=.008+service+g.tech_tree.awaken_bonus(u.f)+minf(.08,(u.get("level",1)-1)*.018+u.xp*.001)+(.055 if battle else 0)+(.02 if u.morale>85 else 0)+u.fortune
  if u.get("elite",false):base_chance*=2.0
  u.chance=minf(.64 if u.get("elite",false) else .32,base_chance)
  var am=g.crises.awaken_mult(u.f)
@@ -353,7 +357,7 @@ func colonize(u):
     title=proposed
     break
  while title in g.CAPS:title+="新"
- var c={idx=idx,title=title,p=p,f=f,pop=32,cap=30,mood=75.0,hp=1000.0,maxhp=1000.0,build=[0,0,0,0,0,0,0,0,0,0],stock=u.payload.duplicate(),militia=0,task=-1,clock=0.0,workers=[0,0,0],waiting=0.0,birth=0.0,prior=0,fire=0.0,occupied=0.0,plan=0 if f==s.who else 1,record="新城初立",aid_time=0.0,last_order=-1.0}
+ var c={idx=idx,title=title,p=p,f=f,pop=32,cap=30,mood=75.0,hp=1000.0,maxhp=1000.0,build=[0,0,0,0,0,0,0,0,0,0],stock=u.payload.duplicate(),militia=0,task=-1,clock=0.0,workers=[0,0,0],waiting=0.0,birth=0.0,prior=0,fire=0.0,occupied=0.0,policy=0 if f==s.who else 1,record="新城初立",reports=[],aid_time=0.0,last_order=-1.0}
  s.n[f].founded+=1
  for j in 4:s.n[f].r[j]+=u.payload[j]
  s.cities.append(c)
@@ -361,6 +365,7 @@ func colonize(u):
  c.people=u.people
  prepare(c)
  baseline(c)
+ g.tech_tree.sync_city(c)
  u.people=[]
  u.payload=[]
  u.hp=0

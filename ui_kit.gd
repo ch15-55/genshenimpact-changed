@@ -29,7 +29,17 @@ const LEN=[50*DAY,100*DAY,200*DAY,500*DAY]
 
 const MENU=["城政","外交","军令","纪事","手册"]
 
-const MINI=Rect2(20,469,204,122)
+# ---- Wave 0 统一空间布局契约 ----
+const TOP_RECT=Rect2(0,0,1280,48)
+const RAIL_RECT=Rect2(6,54,94,558)
+const RAIL_MIN_RECT=Rect2(6,54,42,42)
+const OUTLINER_X=992
+const OUTLINER_W=282
+const DRAWER_NARROW=Rect2(108,54,668,654)
+const DRAWER_WIDE=Rect2(108,54,1164,654)
+const CIV_TOP=Rect2(380,56,500,44)
+const CIV_BOTTOM=Rect2(108,556,796,152)
+const CIV_RIGHT=Rect2(922,54,350,654)
 
 var font=SystemFont.new()
 
@@ -239,7 +249,9 @@ var track_open=true
 
 var journal_fold=false
 
-var minimap_fold=false
+var return_to_city=false
+
+var outliner_y=54.0
 
 const TRACK_POS=Vector2(975,240)
 
@@ -288,6 +300,12 @@ var enlisted=false
 var district=0
 
 var dossier=0
+# ---- 宏观管理重构：全国军务 / 全局科技树 / 城市方针 界面状态 ----
+var army_tab=0            # 0 征募与雇佣 / 1 现役军令
+var army_kind=10          # 10 正规步兵 / 11 正规弓兵 / 12 雇佣步兵
+var recruit_page=0        # 征募页城市列表翻页
+var army_focus_city=-1    # 从地图兵营 F 跳转时高亮的城市
+var ruin_back=-1          # 遗迹详情返回目标：32 = 全局科技树
 # 方案 A：全势力统一使用 40×40 像素头像，不再为蒙德单独挂 Sprite2D 立绘（避免画风不一致与遮挡 Tooltip）。
 
 var tiles=preload("res://art/district.png")
@@ -425,6 +443,18 @@ func ui_ready():
  hover_t.clear()
  press_at.clear()
  ui["glass"]=_sb_flat(C_GLASS,C_GOLD_LINE,1,10,8,Color(0,0,0,0.42),Vector2(0,3))
+ # 统一抽屉：深海青墨磨砂玻璃 + 淡鎏金描边 + 柔和右侧阴影
+ ui["drawer"]=_sb_flat(Color("0a222df2"),Color("d8b46a8c"),1,10,14,Color(0,0,0,0.42),Vector2(6,2))
+ # 抽屉顶栏：深青标题栏，上圆角 9px 下直角 + 2px 鎏金底线
+ var dhb=StyleBoxFlat.new()
+ dhb.bg_color=Color("0b2832")
+ dhb.set_corner_radius_all(9)
+ dhb.corner_radius_bottom_left=0
+ dhb.corner_radius_bottom_right=0
+ dhb.border_width_bottom=2
+ dhb.border_color=Color("d4ad63")
+ dhb.anti_aliasing=true
+ ui["drawer_hd"]=dhb
  ui["paper_card"]=_sb_flat(C_IVORY,C_BRONZE,1,8,3,Color("4a321625"),Vector2(0,1))
  ui["paper_card_hover"]=_sb_flat(Color("fff8e8"),Color("c8943c"),1,8,4,Color("4a321630"),Vector2(0,1))
  ui["paper_soft"]=_sb_flat(C_SAND,Color("c2a26b55"),1,7,0)
@@ -693,6 +723,30 @@ func header_btn(key,label,x,w,on=false,prime=false,sz=14):
  var was=paper_mode
  paper_mode=false
  button(key,label,x,102,w,34,on,prime,sz)
+ paper_mode=was
+
+# ============================ Wave 0：统一抽屉契约（供 Wave 1 各层复用） ============================
+func current_rail_rect():return RAIL_RECT if drawer else RAIL_MIN_RECT
+
+func panel_style(t):
+ if t==8 or (t==0 and sub==0):return "civ_city"
+ if t==0 or t in [1,11,16,19,20,21,23,25,27,31]:return "drawer_narrow"
+ if t in [2,7,32,33]:return "drawer_wide"
+ return "modal"
+
+func drawer_frame(rect,title,sigil_idx=11):
+ paper_mode=false
+ draw_style_box(ui["drawer"],rect)
+ draw_style_box(ui["drawer_hd"],Rect2(rect.position.x,rect.position.y,rect.size.x,48))
+ sigil(sigil_idx,rect.position.x+28,rect.position.y+24,28)
+ txt(title,rect.position.x+50,rect.position.y+24,22,Color("fff1cf"),0,true)
+ button("close","×",rect.end.x-52,rect.position.y+8,38,32,false,false,21)
+ paper_mode=true
+
+func drawer_header_btn(rect,key,label,right_offset,w,on=false,prime=false,sz=13):
+ var was=paper_mode
+ paper_mode=false
+ button(key,label,rect.end.x-right_offset-w,rect.position.y+8,w,32,on,prime,sz)
  paper_mode=was
 
 func chart(p):

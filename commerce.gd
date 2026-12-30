@@ -14,19 +14,22 @@ func bind(game):
 
 func revenue(c):
  var a=s.n[c.f]
- var tax=c.pop*TAX[a.tax]*(1+.15*a.tech[3])
+ # 仓储律法（agri_2）：全国税收 +15%。
+ var tax=c.pop*TAX[a.tax]*g.tech_tree.tax_mult(c.f)
  if g.court.trait_at(c)=="trade":tax*=1.0+0.15*g.court.trait_power(c)
- if g.court.active(c.f,0,1):tax*=1.2
  if c.f==1 and s.who==1 and g.domestic():tax*=1.3
  var n=c.pop
  var market=0
  for k in [1,10,20,30,40,60,80,100]:
   if n>=k:market+=1
  var multiplier=1.3 if c.mood>=90 else (1.1 if c.mood>=70 else (1.0 if c.mood>=50 else (.7 if c.mood>=30 else (.4 if c.mood>=10 else 0.0))))
- var gross=[0,1,2,4,6,8,10,12,15][market]*multiplier*(1.30 if c.focus==4 else 1.0)
+ # 商贸理财：市场收入 +30%。
+ var gross=[0,1,2,4,6,8,10,12,15][market]*multiplier*(1.30 if c.policy==5 else 1.0)
  if g.crises.liyue_boom():
   tax*=1.2
   gross*=1.2
+ # 璃月 · 群玉阁总部：全国税收 +25%
+ tax*=g.progression.wonder_tax_mult(c.f)
  return [tax,5 if g.seat(c.f)==c.p and n>0 else 0,gross]
 
 func worker(u):
@@ -138,6 +141,8 @@ func settle(f,b):
      break
 
 func record(f,amount):
+ # 璃月 · 群玉阁总部：跨国商路收益 +30%
+ amount*=g.progression.wonder_trade_mult(f)
  var a=s.n[f]
  a.r[0]+=amount
  a.today+=amount
@@ -192,7 +197,8 @@ func quote(c,d):
  var rel=relations(c.f,d.f)
  var secs=estimate(c,d)
  var ratio=clampf(secs/(3*g.DAY),1,5) if c.f!=d.f else 1.0
- return {seconds=secs,rate=ratio,amount=roundi(rel[1]*ratio*(1.2 if c.focus==4 else 1.0)),relation=rel[0]}
+ # 商贸理财：商路收益 +20%。
+ return {seconds=secs,rate=ratio,amount=roundi(rel[1]*ratio*(1.2 if c.policy==5 else 1.0)),relation=rel[0]}
 
 func load_grain(c,d):
  if c.f!=d.f:return 0.0

@@ -523,15 +523,17 @@ func statue_blessing():
   var c=s.cities[i]
   if c.f>=8 or not holder_allied(c.f):continue
   if c.p.distance_to(hero.p)>72.0:continue
-  var dirty=hero.stamina<99.0 or hero.hp<hero.maxhp or float(hero.get("slow",0.0))>s.t or float(hero.get("wither",0.0))>s.t or float(hero.get("frost_slow",0.0))>s.t
+  # v1.0-rc2：体力恒满不再参与判定，改为检查血量 / 负面状态 / 战意未满。
+  var dirty=hero.hp<hero.maxhp or float(hero.get("fury",0.0))<99.999 or float(hero.get("slow",0.0))>s.t or float(hero.get("wither",0.0))>s.t or float(hero.get("frost_slow",0.0))>s.t
   if not dirty:return
   s.statue_cd=s.t+30.0
   hero.stamina=100.0
+  hero.fury=100.0
   hero.slow=0.0
   hero.wither=0.0
   hero.frost_slow=0.0
   g.battle.heal(hero,40.0)
-  g.hint("七天神像 · 驱散侵蚀，体力与生命回复")
+  g.hint("七天神像 · 驱散侵蚀，生命回复、战意回满")
   return
 
 # ============================ 周期驱动 ============================

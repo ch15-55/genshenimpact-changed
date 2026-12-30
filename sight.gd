@@ -49,11 +49,12 @@ func reveal(id,p,r):
 
 func scan(game):
  var s=game.s
+ var factor=game.progression.wonder_vision_mult()
  for c in s.cities:
   if c.f==s.who or c.p.distance_squared_to(game.player.p)<=290*290:c.visited=true
  for u in s.units:
   if u.f!=s.who or u.hp<=0:continue
-  reveal(u.uid,u.p,8 if u.kind=="hero" else 5)
+  reveal(u.uid,u.p,roundi((8 if u.kind=="hero" else 5)*factor))
  for c in game.homes(s.who):
   for a in c.people:
    if a.mode in [1,3,5,6,7]:reveal(-a.id,game.towns.location(a),2)

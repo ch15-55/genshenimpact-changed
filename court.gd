@@ -3,10 +3,16 @@ extends RefCounted
 const Rules=preload("res://talent_rules.gd")
 const POSTS=["随行","总督"]
 var pool=[]
-const PLAN=["手动管理","均衡发展","保障粮食","优先征兵","商贸理财","安抚满意度","前线防御"]
-const DESC=["由你安排工单，紧急时也不代管。","按缺口补足生产、住宅与驻防。","调拨农工，扩建农场，保留军粮。","优先建设兵营并补足野战军。","扩建林场，保留至少 120 金。","扩充住宅、拨粮安民、减轻税负。","扩建城墙，训练守城部队。"]
-const PATH=["自由港","联合商路","万国商会","卫戍军","兵工总署","钢铁长城"]
-const EFFECT=["税收 +20%","商队售价 +30%","科研 +40%","训练速度 +35%","部队伤害 +20%","城防炮伤害翻倍"]
+# 统一的 7 种「城市定位 / 方针」：既提供产出修正，也驱动后台自动规划、劳力与驻防。
+const POLICY=["手动管理","均衡发展","农业产粮","工业产能","军事要塞","商贸理财","安抚民生"]
+const POLICY_DESC=[
+ "基础效率，完全由玩家手动安排建设与练兵，不自动下单。",
+ "全面均衡产出，自动按缺口补足农/林/矿/住宅与基础驻防。",
+ "粮食 +25%、人口增长 +20%（木矿 −15%）；自动优先扩建农场/住宅并增派农工。",
+ "木矿 +25%、生产力 +15%（粮食 −20%）；自动优先扩建伐木场/冶矿厂并配齐工矿劳力。",
+ "训练速度 +25%、城防恢复 +30%（民用施工 −20%）；自动优先扩建兵营/城墙与驻防补兵。",
+ "市场收入 +30%、商路收益 +20%（木矿 −15%）；自动控支留金、扩建低耗配套。",
+ "满意度恢复加速；自动扩充住宅、优先保粮与稳满意度。"]
 var g
 var s:
  get:return g.s
@@ -21,24 +27,38 @@ func bind(game):
   for u in s.units:
    if u.kind=="officer":heroes.append(u)
   heroes.sort_custom(func(a,b):return a.pid<b.pid)
-  refresh()
-  return
- s.edition=91
- s.open_slots=0
- s.next_arrival=18.0
- s.cooldown={}
- s.started={}
- s.pacts={}
- for k in s.wars:s.started[k]=s.t
- for k in s.friends:s.pacts[k]=s.t+180
+ else:
+  s.edition=91
+  s.open_slots=0
+  s.next_arrival=18.0
+  s.cooldown={}
+  s.started={}
+  s.pacts={}
+  for k in s.wars:s.started[k]=s.t
+  for k in s.friends:s.pacts[k]=s.t+180
  for i in 9:
   var a=s.n[i]
-  a.merge({branch=-1,progress=0,policy_time=0.0,science=a.auto,levy=a.auto,guard=i!=s.who,report=[],net=[0,0,0,0],last=a.r.duplicate(),message="暂时没有新政令",border=0.0})
+  a.merge({report=[],net=[0,0,0,0],last=a.r.duplicate(),message="暂时没有新政令",border=0.0})
+  # 国策 / 国策路线 / 全国授权已彻底删除：旧档字段直接清理，不再生效。
+  for key in ["policy","branch","progress","policy_time","levy","science","guard"]:
+   a.erase(key)
  for c in s.cities:
-  c.plan=0 if c.f>=8 or not s.n[c.f].auto else 1
-  c.record="等待第一份政报"
-  c.aid_time=0.0
-  c.last_order=-1.0
+  if not c.has("policy"):
+   # 旧档迁移：优先沿用旧城市委托 plan，其次沿用旧发展方向 focus。
+   var old_plan=int(c.get("plan",0))
+   var old_focus=int(c.get("focus",0))
+   var pol=0
+   if c.f<8:
+    if old_plan>0:pol={1:1,2:2,3:4,4:5,5:6,6:4}.get(old_plan,1)
+    elif c.f!=s.who:pol=1
+    elif old_focus>0:pol={1:2,2:3,3:4,4:5}.get(old_focus,1)
+   c.policy=pol
+  c.merge({record="等待第一份政报",aid_time=0.0,last_order=-1.0,reports=[]})
+  c.erase("plan")
+  c.erase("focus")
+  c.erase("change_at")
+  if c.reports.size()>8:c.reports.resize(8)
+ for i in 8:s.n[i].auto=g.homes(i).any(func(z):return z.policy!=0)
  refresh()
 
 func officer(slot):
@@ -123,35 +143,6 @@ func office_desc(pid):
   7:return "木材矿石 +15%（每级 +3%）"
  return ""
 
-# 只把本城的合法选项交给规则模块，最终下单及国库扣费统一走游戏队列。
-func administer(c,threat):
- var trait_id=trait_at(c)
- if trait_id=="" or c.f!=s.who or c.plan==0:return
- var count=0
- for u in g.troops(c.f):
-  if u.base==c.idx and u.order==0 and not u.assist:count+=1
- var b=c.build.duplicate()
- var snapshot={f=c.f,pop=c.pop,cap=c.cap,mood=c.mood,build=b,stock=s.n[c.f].r,treasury=s.n[c.f].r,
-  garrison=count,danger=threat,food_delta=c.output[0],build_busy=c.works.any(func(w):return w.cost>0),
-  train_busy=c.works.any(func(w):return w.cost==0)}
- var opts=[]
- for k in g.KINDS+[10,11]:
-  if k in g.industry.TYPES and g.industry.used(c)>=g.industry.limit(c):continue
-  if k in range(10,17):
-   if snapshot.train_busy or k>11:continue
-  else:
-   if snapshot.build_busy or g.weight(c,k)>g.capacity(c):continue
-   if k<10 and c.build[k]>=5:continue
-   if k in g.towns.RAW and not g.towns.can_add(c,k):continue
-  opts.append({kind=k,price=g.expense(k)})
- var choice=Rules.decide(snapshot,opts,trait_id)
- var task_id=choice.kind
- if task_id<0:
-  c.record=choice.reason
-  return
- if g.queue(c,task_id,-1,true):
-  report(c.f,c,choice.reason+" · "+g.towns.name(task_id))
-
 func chronicle(u,msg):
  u.history.push_front("第 %d 日   "%(int(s.t/g.DAY)+1)+msg)
  if u.history.size()>14:u.history.pop_back()
@@ -181,10 +172,6 @@ func assign(h,role,index):
     g.hint("一城一职，请先召回"+other.tag)
     return
  if role==h.post and (role==0 or index==h.city):return
- if h.post==1 and h.city>=0:s.cities[h.city].plan=h.get("previous_plan",0)
- if role==1:
-  h.previous_plan=s.cities[index].plan
-  s.cities[index].plan=1
  h.post=role
  h.city=index if role else -1
  h.ready=false
@@ -268,33 +255,27 @@ func report(i,c,msg):
  c.record=msg
  c.last_order=s.t
  a.message=msg
- a.report.push_front("第 %d 日   %s  ·  %s"%[int(s.t/g.DAY)+1,g.CAPS[c.idx],msg])
+ var line="第 %d 日   %s  ·  %s"%[int(s.t/g.DAY)+1,g.CAPS[c.idx],msg]
+ a.report.push_front(line)
  if a.report.size()>12:a.report.pop_back()
-func choose_path(i,branch):
- var a=s.n[i]
- if g.homes(i).is_empty():
-  if i==s.who:g.hint("需要拥有城市才能制定国策")
-  return
- if (a.branch!=-1 and branch!=a.branch) or a.progress>=3 or a.policy_time>0:return
- if not g.pay(i,[70+40*a.progress,0,30,15]):return
- a.branch=branch
- a.policy_time=25.0+15*a.progress
- if i==s.who:g.note("启动国策 · "+PATH[a.branch*3+a.progress])
-func active(i,b,p):
- return i<8 and s.n[i].branch==b and s.n[i].progress>=p
-func set_plan(c,k):
- c.plan=k
+ if not c.has("reports") or typeof(c.reports)!=TYPE_ARRAY:c.reports=[]
+ c.reports.push_front("第 %d 日  %s"%[int(s.t/g.DAY)+1,msg])
+ if c.reports.size()>8:c.reports.pop_back()
+
+# 统一的城市定位 / 方针：点击立即生效，并驱动后台自动规划（手动管理除外）。
+func set_policy(c,k):
+ if c==null or k<0 or k>=POLICY.size():return
+ c.policy=k
  c.prior=1 if k==2 else 0
  var a=s.n[c.f]
- a.auto=g.homes(c.f).any(func(z):return z.plan!=0)
+ a.auto=g.homes(c.f).any(func(z):return z.policy!=0)
  a.ai=minf(s.t+1.0,a.ai)
- report(c.f,c,"方针改为"+PLAN[k])
-func all_plans(k):
- for c in g.homes(s.who):set_plan(c,k)
- g.me.science=k!=0
- g.me.levy=k!=0
- g.me.guard=k!=0
- g.hint("全国已采用"+PLAN[k]+"方针")
+ report(c.f,c,"方针改为"+POLICY[k])
+func all_policies(k):
+ for c in g.homes(s.who):set_policy(c,k)
+ g.me.auto=k!=0
+ g.hint("全国已采用"+POLICY[k]+"方针")
+
 func housekeep():
  arrivals()
  for h in heroes:
@@ -349,14 +330,9 @@ func housekeep():
   if int(s.t)%int(g.DAY)==0:
    for j in 4:a.net[j]=a.r[j]-a.last[j]
    a.last=a.r.duplicate()
-  if a.policy_time>0 and not g.homes(i).is_empty():
-   a.policy_time-=1
-   if a.policy_time<=0:
-    a.progress+=1
-    var title=PATH[3*a.branch+a.progress-1]
-    g.note(g.NAMES[i]+"完成国策 · "+title,i==s.who,i==s.who)
-  if s.t>=a.ai and ((i==s.who and not advisors.is_empty()) or a.auto or a.levy or a.science or a.guard or i!=s.who):
-   a.ai=s.t+randf_range(7,11)
+  var active_policy=i==s.who and g.homes(i).any(func(z):return z.policy!=0)
+  if s.t>=a.ai and (active_policy or i!=s.who):
+   a.ai=s.t+(randf_range(4,6) if i==s.who else randf_range(7,11))
    think(i)
  for key in s.friends.duplicate():
   if s.t>=s.pacts.get(key,0):
@@ -378,24 +354,22 @@ func housekeep():
 func task(i,c,k,reason):
  if k<10 and c.build[k]>=5:return false
  if k in g.towns.RAW and not g.towns.can_add(c,k):return false
- if c.plan==4 and s.n[i].r[0]<120+g.expense(k)[0] and s.n[i].r[1]>=75:return false
+ # 商贸理财：自动控支留金（至少保留 120 金）。
+ if c.policy==5 and s.n[i].r[0]<120+g.expense(k)[0] and s.n[i].r[1]>=75:return false
  if g.queue(c,k,-1,true):
   var label=g.towns.name(k)
-  report(i,c,reason+" · "+label)
+  report(i,c,reason if reason.contains(label) else reason+" · "+label)
   return true
  return false
 
 func manage(i,c,a,team,threat):
  var r=a.r
- if i!=s.who and c.focus==0:
-  var rank=g.homes(i).find(c)
-  var focus=[1,3,2,4][rank%4]
-  if focus!=2 or c.build[0]>=2 or c.stock[1]>=c.pop*4:g.industry.choose(c,focus)
- var plan=c.plan
+ var pol=int(c.policy)
+ var ai=i!=s.who
  var emergency=r[1]<80 or c.workers[0]<c.pop*.34
  if emergency and c.pop>5:
   var src=1 if c.workers[1]>=c.workers[2] else 2
-  var shift=mini(c.workers[src],mini(6,maxi(0,ceili(c.pop*.52)-c.workers[0])))
+  var shift=mini(c.workers[src],mini(6,maxi(0,ceili(c.pop*(.60 if pol==2 else .52))-c.workers[0])))
   if shift>0:
    c.workers[src]-=shift
    c.workers[0]+=shift
@@ -404,12 +378,13 @@ func manage(i,c,a,team,threat):
    r[0]-=26
    r[1]+=32
    report(i,c,"应急购粮 32")
- if c.mood<(70 if plan==5 else 48) and s.t>=c.aid_time and r[1]>65:
+ # 安抚民生：更早开仓赈济。
+ if c.mood<(70 if pol==6 else 48) and s.t>=c.aid_time and r[1]>65:
   r[1]-=18
   c.mood=minf(100,c.mood+12)
   c.aid_time=s.t+26
   report(i,c,"开仓赈济 · 满意度 +12")
- if i!=s.who and not threat:
+ if ai and not threat:
   var cities=g.homes(i)
   var colony=cities.filter(func(z):return z.build[0]==0)
   if not colony.is_empty() and c.idx!=colony[0].idx:return
@@ -417,31 +392,70 @@ func manage(i,c,a,team,threat):
    if r[2]<215 or r[3]<68 or r[0]<205 or c.pop>=36:return
   if g.towns.convoy(i)!=null and r[2]<100:return
  if g.work_used(c)>=g.capacity(c):return
+ # 方针驱动的劳力调配。
+ if pol==2 and c.build[0]>0 and c.workers[0]<ceili(c.pop*.60):
+  var from=1 if c.workers[1]>=c.workers[2] else 2
+  if c.workers[from]>0:
+   c.workers[from]-=1
+   c.workers[0]+=1
+ if pol==3 and (c.build[1]>0 or c.build[2]>0) and g.idle(c)<=0:
+  var want0=ceili(c.pop*.34)
+  if c.workers[0]>want0:
+   c.workers[0]-=1
+   var dst=1 if c.workers[1]<=c.workers[2] else 2
+   if c.build[dst]>0:c.workers[dst]+=1
+ # 基础开荒。
  if c.build[0]==0:
   if g.pending(c,0)==0:task(i,c,0,"开垦农田")
   return
  if c.build[1]==0 and task(i,c,1,"建立林场"):return
  if c.build[2]==0 and task(i,c,2,"开采矿脉"):return
- if c.build[0]<2 and c.pop>=20 and task(i,c,0,"储粮增户"):return
  if emergency and task(i,c,0,"应对粮荒"):return
- if c.focus==1 and c.build[0]<3 and task(i,c,0,"农业扩建"):return
- if c.focus==2 and c.build[1]+c.build[2]<5 and task(i,c,1 if c.build[1]<=c.build[2] else 2,"工业扩建"):return
- if c.focus==3 and c.build[5]<3 and not threat and task(i,c,5,"扩充军营"):return
- if plan==2 and c.build[0]<3 and task(i,c,0,"保障供给"):return
- var defensive=threat or s.era>=3 or plan==6
+ # 7 种统一城市方针的自动规划。
+ match pol:
+  1: # 均衡发展
+   if c.build[0]<2 and c.pop>=20 and task(i,c,0,"储粮增户"):return
+   if c.build[3]<3 and c.pop>=c.cap-4 and task(i,c,3,"安置居民"):return
+   if c.build[1]<2 and task(i,c,1,"补建林场"):return
+   if c.build[2]<2 and task(i,c,2,"补建矿场"):return
+   if c.build[7]<1 and r[0]>160 and task(i,c,7,"兴办研究所"):return
+  2: # 农业产粮
+   if c.build[0]<3 and task(i,c,0,"扩建农场"):return
+   if c.build[3]<3 and (c.pop>=c.cap-4 or c.build[3]<c.build[0]) and task(i,c,3,"扩建住宅"):return
+   if c.build[7]<1 and r[0]>180 and task(i,c,7,"兴办研究所"):return
+  3: # 工业产能
+   if c.build[1]<3 and c.build[1]<=c.build[2] and task(i,c,1,"扩建伐木场"):return
+   if c.build[2]<3 and c.build[2]<=c.build[1] and task(i,c,2,"扩建冶矿厂"):return
+   if c.build[1]+c.build[2]<6 and task(i,c,1 if c.build[1]<=c.build[2] else 2,"工业扩建"):return
+   if c.build[3]<3 and c.pop>=c.cap-4 and task(i,c,3,"安置居民"):return
+  4: # 军事要塞
+   if c.build[5]<3 and not threat and r[1]>74 and task(i,c,5,"扩充军营"):return
+   if c.build[4]<3 and task(i,c,4,"加固城防"):return
+   if c.build[0]<2 and task(i,c,0,"保障军粮"):return
+  5: # 商贸理财
+   if c.build[3]<3 and c.pop>=c.cap-4 and task(i,c,3,"安置居民"):return
+   if c.build[0]<2 and task(i,c,0,"稳产保供"):return
+   if c.build[1]<2 and task(i,c,1,"低耗配套"):return
+   if c.build[2]<2 and task(i,c,2,"低耗配套"):return
+  6: # 安抚民生
+   if c.build[3]<3 and (c.pop>=c.cap-4 or c.build[3]<c.build[0]+1) and task(i,c,3,"扩充住宅"):return
+   if c.build[0]<3 and task(i,c,0,"保粮安民"):return
+   if c.build[7]<1 and r[0]>200 and task(i,c,7,"兴办研究所"):return
+ # 城防与驻防（均衡发展亦会自动补足基础驻防）。
+ var defensive=threat or s.era>=3 or pol==4
  if defensive and c.build[4]<2 and task(i,c,4,"加固城防"):return
- var military=plan==3 or (i!=s.who and i in [2,5,6])
+ var military=pol==4 or (ai and i in [2,5,6])
  var desired=(8 if military or defensive or s.threat>=20 else 5)
- if plan in [2,4,5] and not threat:desired=3
- if (i==s.who or c.focus!=1 or threat or c.pop>=45) and team<desired and (threat or g.troops(i).size()*10+18<=g.homes(i).reduce(func(t,z):return t+z.pop,0)) and c.pop>=30 and r[1]>74 and c.mood>40:
+ if pol in [2,5,6] and not threat:desired=3
+ if pol==6 and not threat:desired=2
+ if team<desired and (threat or g.troops(i).size()*10+18<=g.homes(i).reduce(func(t,z):return t+z.pop,0)) and c.pop>=30 and r[1]>74 and c.mood>40:
   if c.build[5]==0:
    if task(i,c,5,"开办兵营"):return
   else:
    var kind=team%2
    if task(i,c,10+kind,"补足兵力"):return
- if c.pop>=c.cap-4 and c.build[3]<3 and task(i,c,3,"安置居民"):return
  var pref=[0,1,4,7,2,5,4,0][i]
- if plan>1:pref=[0,0,0,5,1,3,4][plan]
+ if pol>1:pref={1:0,2:0,3:1,4:5,5:3,6:3}.get(pol,0)
  if c.build[pref]<3 and task(i,c,pref,"执行方针"):return
  if r[2]<70 and task(i,c,1,"补充木材"):return
  if r[3]<70 and task(i,c,2,"补充矿石"):return
@@ -466,10 +480,11 @@ func think(i):
  var ai=i!=s.who
  var threshold=30.0
  for c in cities:
-  if c.plan==4:threshold=120.0
- if a.levy:
+  if c.policy==5:threshold=120.0
+ # 税率仅由玩家在「国家财政」手动调整；AI 自行维持合理税率。
+ if ai:
   var tax=0 if weakest.mood<60 else (2 if weakest.mood>85 and a.r[0]<80 else 1)
-  if ai and a.arrears>0:tax=1 if weakest.mood<60 else 2
+  if a.arrears>0:tax=1 if weakest.mood<60 else 2
   if tax!=a.tax:
    a.tax=tax
    report(i,weakest,"调整全国税率 · "+g.TAX[tax])
@@ -478,29 +493,16 @@ func think(i):
   if c.works.any(func(w):return w.cost==0):pending+=1
  cities.sort_custom(func(x,y):return (x.mood-(100 if danger.has(x.idx) else 0))<(y.mood-(100 if danger.has(y.idx) else 0)))
  for c in cities:
-  if c.plan==0 or (ai and (a.arrears>0 or a.r[0]<40)):continue
+  if c.policy==0 or (ai and (a.arrears>0 or a.r[0]<40)):continue
   var free=not c.works.any(func(w):return w.cost==0)
-  if i==s.who and stationed(c.idx)!=null:
-   administer(c,danger.has(c.idx))
-  else:manage(i,c,a,pending,danger.has(c.idx))
+  manage(i,c,a,pending,danger.has(c.idx))
   if free and c.works.any(func(w):return w.cost==0):pending+=1
- if a.science and a.arrears==0 and a.research==-1 and a.r[0]>threshold+55 and a.r[1]>=60:
-  var first=[0,3,2,4,1,2,2,0][i]
-  if a.r[1]<100:first=0
-  if s.era>=3:first=4
-  for j in 5:
-   var k=(first+j)%5
-   if a.tech[k]>=3:continue
-   if a.r[0]>=threshold+55+25*a.tech[k]:
-    g.study(i,k)
-    report(i,cities[0],"研究"+g.TECH[k]+"科技")
-   break
- if ai and a.r[0]>240 and a.progress<3 and a.policy_time<=0:
-  choose_path(i,1 if i in [2,5,6] else 0)
- if ai:
-  a.policy=1 if a.r[1]<130 or cities.any(func(t):return t.output[0]<0) else (5 if weakest.mood<48 else (2 if danger.size()>0 else [3,3,0,1,4,2,4][i]))
-  negotiate(i,a,cities,units)
- if not a.guard:return
+ # 科研仅由玩家在全局科技树中自主选择；AI 国家自动从当前可研节点中择优研究。
+ if ai and a.arrears==0 and str(a.get("research_id",""))=="" and a.r[0]>threshold+55 and a.r[1]>=60:
+  g.tech_tree.ai_research(i)
+ if not ai:return
+ negotiate(i,a,cities,units)
+ # AI 国家闲军自动布防（玩家部队不会自动被调动）。
  var target=g.closest(cities[0].p,s.cities.filter(func(z):return z.f<8 and g.war(z.f,i)))
  if s.era==4:target=g.closest(cities[0].p,s.units.filter(func(z):return z.f==9 and z.hp>0))
  if danger.size()>0:target=danger.values()[0]

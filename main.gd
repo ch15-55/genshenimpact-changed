@@ -3,6 +3,9 @@
 # 渲染、HUD、弹窗分别位于 render_layer.gd / hud_layer.gd / screens_layer.gd。
 extends "res://screens_layer.gd"
 
+# Wave 1：记录 Civ 6 城市视图当前已居中的城市；仅在进入/切换城市时居中一次，不打断玩家自由平移。
+var civ_view_city=-1
+
 func load_settings():
  var cf=ConfigFile.new()
  if cf.load(SETTINGS_PATH)==OK:
@@ -102,6 +105,8 @@ func enter():
  ultimatum=-1
  observing=false
  remote_active=false
+ return_to_city=false
+ civ_view_city=-1
  title_slots=false
  title_codex=false
  ending_show_history=false
@@ -112,6 +117,11 @@ func enter():
  squad_digit_key=-1
  squad_digit_at=-1.0
  bounty_fold=false
+ army_tab=0
+ army_kind=10
+ recruit_page=0
+ army_focus_city=-1
+ ruin_back=-1
  shake_vec=Vector2.ZERO
  shake_until=0.0
  watching=-1
@@ -171,8 +181,8 @@ func save_slot_file(path,automatic=false):
  s.surveyed=sight.veil.get_data().compress(FileAccess.COMPRESSION_ZSTD)
  s.surveyed_compressed=true
  s.music_marks=music.snapshot()
- var meta={who=s.who,day=int(s.t/DAY)+1,era=s.era,time=Time.get_datetime_string_from_system().replace("T"," "),version="0.9.1"}
- file.store_var({edition=91,meta=meta,payload=s})
+ var meta={who=s.who,day=int(s.t/DAY)+1,era=s.era,time=Time.get_datetime_string_from_system().replace("T"," "),version="1.0-rc2"}
+ file.store_var({edition=94,meta=meta,payload=s})
  s.erase("surveyed")
  s.erase("surveyed_compressed")
  file.close()
@@ -232,10 +242,10 @@ func restore(path=""):
  f.close()
  var data=raw
  if typeof(raw)==TYPE_DICTIONARY and raw.has("payload"):data=raw.get("payload",{})
- if typeof(data)==TYPE_DICTIONARY and data.get("edition",0) in [82,83,84,90,91,92,93] and data.has("cities"):
+ if typeof(data)==TYPE_DICTIONARY and data.get("edition",0) in [82,83,84,90,91,92,93,94] and data.has("cities"):
   if not data.has("units") or data.units.is_empty():hint("存档数据不完整");return
   s=data
-  s.edition=91
+  s.edition=94
   init_session()
   enter()
   paused=true
@@ -310,13 +320,65 @@ func slots_view():
  if show_for>0:txt(flash,332,526,12,RED)
  else:txt("自动存档每 5 个游戏日写入一次；F5 快速保存到当前槽位，F9 快速读取当前槽位。",332,526,12,DIM)
 
+# 当前可见 UI 占据的矩形列表：统一用于判断点击是否落在界面内（不穿透到地图）。
+func active_ui_rects():
+ if tab<0:return []
+ var style=panel_style(tab)
+ if style=="civ_city":return [TOP_RECT,current_rail_rect()]+civ_city_rects()
+ if style=="drawer_narrow":return [TOP_RECT,current_rail_rect(),DRAWER_NARROW]
+ if style=="drawer_wide":return [TOP_RECT,current_rail_rect(),DRAWER_WIDE]
+ if tab==6:return [Rect2(24,17,1232,682)]
+ return [Rect2(302,82,676,486)]
+
+func point_in_ui(p):
+ for r in active_ui_rects():
+  if r.has_point(p):return true
+ return false
+
+# 按 panel_style 分发当前 tab 对应的视图：Civ 6 分体面板 / 抽屉 / 居中弹窗共用。
+func draw_tab_panel():
+ if panel_style(tab)=="civ_city":
+  civ_city_view()
+  return
+ match tab:
+  0:city_view()
+  1:diplomacy()
+  2:army_desk()
+  3:history()
+  4:help()
+  5:system_menu()
+  6:overview()
+  7:council_page()
+  8:civ_city_view()
+  9:choices()
+  10:equipment()
+  11:market()
+  12:ruin_view()
+  14:reactions_page()
+  15:loadout()
+  16:charter_page()
+  17:town_help()
+  19:tasks_view()
+  20:treasury_view()
+  21:routes_summary()
+  22:dismissal_panel()
+  23:city_desk()
+  25:foreign_desk()
+  27:buildings_desk()
+  28:lessons()
+  29:crystal_view()
+  30:slots_view()
+  31:world_panel()
+  32:tech_tree_view()
+  33:city_policy_page()
+
 func _draw():
  paper_mode=false
  tip_title=""
  tip_rows=[]
  shore.visible=screen=="map"
  var mode=0
- if ultimatum<0 and screen=="map" and tab==-1 and not s.offer and s.won=="" and not group_ids.is_empty() and not aiming and mouse.y>62 and mouse.y<608 and not news_rect().has_point(mouse) and not MINI.has_point(mouse):
+ if ultimatum<0 and screen=="map" and tab==-1 and not s.offer and s.won=="" and not group_ids.is_empty() and not aiming and mouse.y>62 and mouse.y<608 and not news_rect().has_point(mouse):
   mode=command_target(world(mouse)).type
  if ultimatum<0 and screen=="map" and tab==6 and not observing and not group_ids.is_empty() and OVER.has_point(mouse):
   for c in s.cities:
@@ -392,7 +454,7 @@ func _draw():
  if not s.decisions.is_empty():
   verdict_panel()
   return
- if tab>=0 or s.offer or s.won!="":
+ if s.won!="" or s.offer or (tab>=0 and panel_style(tab)=="modal"):
   var ea=modal_anim*modal_anim*(3.0-2.0*modal_anim)
   box(0,0,1280,720,Color(0.02,0.06,0.09,0.62*ea))
   mouse_tip=""
@@ -403,46 +465,34 @@ func _draw():
    if ending_show_history:history()
    else:ending_view()
   elif s.offer:offer()
-  else:
-   match tab:
-    0:city_view()
-    1:diplomacy()
-    2:army_view()
-    3:history()
-    4:help()
-    5:system_menu()
-    6:overview()
-    7:council_page()
-    8:municipal()
-    9:choices()
-    10:equipment()
-    11:market()
-    12:ruin_view()
-    13:policies()
-    14:reactions_page()
-    15:loadout()
-    16:charter_page()
-    17:town_help()
-    19:tasks_view()
-    20:treasury_view()
-    21:routes_summary()
-    22:dismissal_panel()
-    23,24:city_desk()
-    25:foreign_desk()
-    26:specialization()
-    27:buildings_desk()
-    28:lessons()
-    29:crystal_view()
-    30:slots_view()
-    31:world_panel()
+  else:draw_tab_panel()
   if ms<0.9995:draw_set_transform(Vector2.ZERO)
+ elif tab>=0:
+  # 群星式 1-click 切页：不遮罩全屏、不清空 hot；顶栏与左侧导航条常驻且可点击。
+  paper_mode=false
+  if panel_style(tab) in ["drawer_narrow","drawer_wide"]:
+   # 贴边抽屉仅在地图区域铺一层极轻暗角；Civ 6 城市视图完全不铺暗罩，保持城市与领土明亮。
+   box(108,48,1172,672,Color(0.02,0.06,0.09,0.16))
+  # 先画顶栏与左导航条（写入 hot），再画当前抽屉 / Civ 6 分体面板（写入其按钮 hot）。
+  hud_topbar()
+  side_menu()
+  draw_tab_panel()
  elif paused:tag("已暂停    P",Vector2(640,89),GOLD,16)
  paper_mode=false
  if tab<0 and not tip_title:soil_tip()
- if show_for>0 and tab not in [6,7,30,31] and s.won=="" and not s.offer:toast_bar(flash,593)
+ if show_for>0 and tab not in [6,7,30,31] and s.won=="" and not s.offer:toast_bar(flash,120 if (tab>=0 and panel_style(tab)=="civ_city") else 593)
  if not s.offer and s.won=="":draw_details()
  if aiming:aim_overlay()
  if tab<0:track_pointer()
+
+# Civ 6 城市视图镜头：居中到当前城市并同步 hall / watching；不结束远程会话（关闭视图后由 end_remote 还原）。
+func center_city_cam():
+ if city<0 or city>=s.cities.size():return
+ hall=city
+ watching=city
+ cam=s.cities[city].p
+ follow=false
+ zoom=clampf(zoom,1.05,1.6)
 
 func focus(p):
  cam=p
@@ -540,6 +590,10 @@ func command(key):
  match key:
   "sound":
    sound=not sound
+   return
+  "burst":
+   if paused:hint("按 P 继续后释放天命共鸣")
+   elif battle.cast_burst():chime(1)
    return
   "shake":
    cfg_shake=not cfg_shake
@@ -705,15 +759,10 @@ func command(key):
   if key=="endless":endless_sel=not endless_sel
   return
  var c=s.cities[city]
- if tab==8 and key.begins_with("hall_"):
-  hall_section=clampi(v,0,3)
-  return
  if key.begins_with("v:"):
   desk_action(key,c)
   return
- if (key=="policies" or key.begins_with("policy")) and not capital_right():return
- if (key in ["cab2","doctrine"] or key.begins_with("path")) and homes(s.who).is_empty():return
- if key.begins_with("tech") and (tab!=0 or hall!=city or sub!=2 or c.f!=s.who):return
+ if macro_action(key,c):return
  if commerce_action(key,c):return
  if modes(key,c):return
  if extra(key,v,c):return
@@ -725,14 +774,26 @@ func command(key):
   "overview":open(6)
   "world":open(31)
   "unselect":detach()
+  "city_prev","city_next":
+   # 在己方城市间循环切换：城市、市政厅、镜头与库存视图保持同步。
+   var own=homes(s.who)
+   if not own.is_empty():
+    var at=own.find(s.cities[city])
+    var ni=0 if at<0 else posmod(at+(1 if key=="city_next" else -1),own.size())
+    var nc=own[ni]
+    city=nc.idx
+    hall=nc.idx
+    watching=nc.idx
+    cam=nc.p
+    follow=false
+    zoom=clampf(zoom,1.05,1.6)
+    reconcile(s.who)
   "squad0":enlist_selected()
   "squad1":
    for member in group_army():
     if member.member:assign(member,1)
   "squad2":send_home(group_army())
   "cabinet":cabinet(0)
-  "delegate":cabinet(1)
-  "doctrine":cabinet(2)
   "save":save_game()
   "pause":paused=not paused
   "fog":fog=not fog
@@ -770,28 +831,17 @@ func command(key):
     c.f=s.who
     border_dirty=true
     c.mood=70
-    c.plan=1 if me.auto else 0
+    c.policy=1 if me.auto else 0
     s.owned=true
     note("和平接管 · "+CAPS[c.idx])
     if not s.get("taught_founded",false):
      s.taught_founded=true
      wild.teach("founded")
-  "auto":court.all_plans(0 if me.auto else 1)
+  "auto":court.all_policies(0 if me.auto else 1)
   "prior":c.prior=(c.prior+1)%4
   "vote":council()
-  "hire_guard":
-   if tab==8 and hall_access(c) and c.f==s.who:
-    hire_guard(c)
   "hire":
-   if tab!=2 or observing or c.build[5]<1:return
-   if roster_army().size()>=FOLLOW_LIMIT:
-    hint("随从部队已满")
-    return
-   var recruit=hire_guard(c,true)
-   if recruit!=null:
-    recruit.member=true
-    assign(recruit,1)
-    selected=recruit.uid
+   if tab==2 and army_tab==0:escort_hire(c)
   "rally","return":
    for member in (roster_army() if key=="rally" else team):assign(member,1 if key=="rally" else 3)
    hint("全军已接令")
@@ -802,17 +852,13 @@ func command(key):
    if tab==7:deliberate(key,v)
    elif key.begins_with("tab"):open(v)
    elif key.begins_with("speed"):pace=v;paused=false
-   elif key.begins_with("sub"):tab=0;sub=v
-   elif key.begins_with("job") and tab==0 and c.f==s.who:
+   elif key.begins_with("job") and tab in [0,8] and c.f==s.who:
     var job=int(key.substr(3))
     if job in KINDS and job!=4:
      var block=site_block(c,job)
      if block!="":hint(block)
      else:begin_site(job)
-    else:queue(c,job)
-   elif key.begins_with("tech"):study(s.who,v)
-   elif key.begins_with("policy"):me.policy=v
-   elif key.begins_with("tax") and v<3:me.tax=v;me.levy=false
+   elif key.begins_with("tax") and v<3:me.tax=v
    elif key.begins_with("less"):c.workers[v]=maxi(0,c.workers[v]-1)
    elif key.begins_with("more") and idle(c)>0 and c.build[v]>0:c.workers[v]+=1
    elif key.begins_with("nation"):nation=v
@@ -971,9 +1017,6 @@ func issue_target(team,target,append,first=-1):
  hint(["已追加行军点" if append else "部队出发","前往驻守 · "+CAPS[maxi(0,target.city)],"集中攻击目标"][target.type])
 
 func click_map():
- if MINI.has_point(mouse):
-  focus((mouse-MINI.position)/MINI.size*SIZE)
-  return
  if mouse.y<62 or mouse.y>608:return
  var p=world(mouse)
  last_hero=Vector2.ZERO
@@ -1113,6 +1156,8 @@ func _input(event):
  if placing and not s.offer:
   if event is InputEventKey:
    if event.pressed and not event.echo and event.keycode==KEY_C:
+    # C 键退出选址直接回到角色，不回到城市视图。
+    return_to_city=false
     stop_site()
     command("locate")
    elif event.pressed and event.keycode==KEY_ESCAPE:stop_site()
@@ -1140,18 +1185,17 @@ func _input(event):
     if screen!="map" or s.offer or s.won!="" or tab>=0:return
     if mouse.distance_to(box_start)>6:box_finish(box_start,mouse,event.shift_pressed)
     else:
-     if not MINI.has_point(mouse):
-      var picked=pick_soldier(mouse)
-      if picked!=null:
-       if not event.shift_pressed:detach()
-       if picked.uid not in group_ids:group_ids.append(picked.uid)
-       selected=picked.uid
-       return
-      detach()
+     var picked=pick_soldier(mouse)
+     if picked!=null:
+      if not event.shift_pressed:detach()
+      if picked.uid not in group_ids:group_ids.append(picked.uid)
+      selected=picked.uid
+      return
+     detach()
      if observing:watch_at(mouse)
      else:click_map()
    return
-  if event.button_index==MOUSE_BUTTON_LEFT:
+  if event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
    for h in hot:
     if h[0].has_point(mouse):
      if h[1] not in ["skill","use","sound"]:chime(0)
@@ -1164,9 +1208,51 @@ func _input(event):
    if event.button_index==MOUSE_BUTTON_WHEEL_DOWN:news_offset=mini(maxi(0,s.feed.size()-4),news_offset+1)
    elif event.button_index==MOUSE_BUTTON_WHEEL_UP:news_offset=maxi(0,news_offset-1)
    return
-  if tab==7:
-   if not COUNCIL_RECT.has_point(mouse) or event.button_index==MOUSE_BUTTON_RIGHT:tab=-1
-   return
+  if tab>=0:
+   var style=panel_style(tab)
+   if style=="civ_city":
+    # Civ 6 城市视图：命中顶栏/导航条/分体面板时消费事件，不穿透到地图。
+    if point_in_ui(mouse):return
+    # 空白地图：滚轮以鼠标世界坐标为锚缩放。
+    if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+     var wz=world(mouse)
+     follow=false
+     zoom=clampf(zoom*(1.16 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),.035,3.25)
+     cam+=wz-world(mouse)
+     return
+    # 空白地图：右键按下/拖动平移镜头（复用 looking / pan_at / pan_start / dragged_right）。
+    if event.button_index==MOUSE_BUTTON_RIGHT:
+     if event.pressed:
+      looking=true
+      dragged_right=false
+      pan_at=mouse
+      pan_start=cam
+      follow=false
+     return
+    # 空白地图：左键点中另一座己城则切换城市；点空白地块不关闭城市视图。
+    if event.button_index==MOUSE_BUTTON_LEFT and event.pressed:
+     for cc in s.cities:
+      if cc.f==s.who and cc.idx!=city and city_hit(cc,mouse):
+       city=cc.idx
+       hall=cc.idx
+       watching=cc.idx
+       cam=cc.p
+       follow=false
+       reconcile(s.who)
+       break
+     return
+    return
+   if style in ["drawer_narrow","drawer_wide"]:
+    if point_in_ui(mouse):return
+    # 空白地图：滚轮缩放；左键/右键按下即关闭抽屉并消费事件（松开事件在 _input 顶部直接返回，不误触地图）。
+    if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+     var wz2=world(mouse)
+     zoom=clampf(zoom*(1.16 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),.035,3.25)
+     if not follow:cam+=wz2-world(mouse)
+     return
+    if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT] and event.pressed:tab=-1
+    return
+   # 以下为 modal：保持原有行为（居中框外点击/右键关闭；tab==6 列国全图另见下）。
   if tab==6:
    if OVER.has_point(mouse):
     var p=(mouse-OVER.position)*SIZE/OVER.size
@@ -1207,7 +1293,6 @@ func _input(event):
     dragged_right=false
     pan_at=mouse
     pan_start=cam
-   elif MINI.has_point(mouse):focus((mouse-MINI.position)/MINI.size*SIZE)
    elif mouse.y>62:
     box_start=mouse
     selecting=true
@@ -1223,7 +1308,7 @@ func _input(event):
     if attack_move and not observing and mouse.y>62 and mouse.y<608:
      attack_move=false
      issue_attack_move(world(mouse))
-    elif order>=0 or MINI.has_point(mouse):click_map()
+    elif order>=0:click_map()
     elif mouse.y>62 and mouse.y<608:
      box_start=mouse
      selecting=true
@@ -1237,9 +1322,11 @@ func _input(event):
     zoom=clampf(zoom*(1.16 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),.035,3.25)
     if not follow:cam+=old-world(mouse)
  if screen!="map" or s.offer or s.won!="":return
- if event is InputEventMouseMotion and looking and observing and tab<0:
+ if event is InputEventMouseMotion and looking and ((observing and tab<0) or (tab>=0 and panel_style(tab)=="civ_city")):
   if mouse.distance_to(pan_at)>=6:dragged_right=true
-  if dragged_right:cam=pan_start-(mouse-pan_at)/zoom
+  if dragged_right:
+   follow=false
+   cam=pan_start-(mouse-pan_at)/zoom
   return
  if event is InputEventMouseMotion and drag:
   follow=false
@@ -1277,6 +1364,7 @@ func _input(event):
   elif observing:return
   elif tab<0 and k==KEY_Q:command("castQ")
   elif tab<0 and k==KEY_E:command("castE")
+  elif tab<0 and k==KEY_R:command("burst")
   elif tab<0 and k==KEY_I:command("bag")
   elif tab<0 and k==KEY_SPACE and not paused:battle.normal(player.p.direction_to(world(mouse)))
   elif tab<0 and k==KEY_F:command("use")
@@ -1292,11 +1380,17 @@ func _process(dt):
  if screen=="title" and intro_age>=0:
   intro_age+=dt
   if intro_age>=INTRO_END:launch_campaign()
- music.advance(dt,screen=="title",music_country() if screen=="map" else -1,sound)
+ music.advance(dt,screen=="title",music_country() if screen=="map" else -1,sound,boss_music_active())
  show_for-=dt
  mouse=get_local_mouse_position()
  if screen=="map":
   if looking and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):looking=false
+  var civ_mode=tab>=0 and panel_style(tab)=="civ_city"
+  if civ_mode:
+   if civ_view_city!=city:
+    civ_view_city=city
+    center_city_cam()
+  else:civ_view_city=-1
   if not s.dialogs.is_empty() or ultimatum>=0 or not s.decisions.is_empty() or not s.get("crisis_offer",{}).is_empty() or bool(s.get("prep_brief",false)):
    queue_redraw()
    return
@@ -1305,9 +1399,12 @@ func _process(dt):
    if edge!=Vector2.ZERO:
     follow=false
     cam+=edge.normalized()*dt*580/zoom
-  if (observing or placing) and tab<0 and not s.offer and s.won=="" and not looking:
+  # observing / placing / Civ 6 城市视图：WASD 平滑平移镜头（Civ 6 下不移动主角）。
+  if ((observing or placing) and tab<0 or civ_mode) and not s.offer and s.won=="" and not looking:
    var pan=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).normalized()
-   cam+=pan*dt*(1450 if Input.is_key_pressed(KEY_SHIFT) else 610)/zoom
+   if pan!=Vector2.ZERO:
+    follow=false
+    cam+=pan*dt*(1450 if Input.is_key_pressed(KEY_SHIFT) else 610)/zoom
   if not placing and not paused and not s.offer and s.won=="" and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.get("crisis_offer",{}).is_empty() and not bool(s.get("prep_brief",false)) and tab in [-1,7]:
    var dir=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).normalized() if tab<0 and not observing else Vector2.ZERO
    if dir==Vector2.ZERO and last_hero!=Vector2.ZERO:player.dest=player.p
@@ -1322,7 +1419,7 @@ func _process(dt):
   battle.visuals=battle.visuals.filter(func(e):return s.t<e[4]+e[5])
   battle.reactions=battle.reactions.filter(func(e):return s.t<e[3]+1.35)
   battle.labels=battle.labels.filter(func(e):return s.t<e[3]+.82)
-  if tab==7 and (hall<0 or not hall_access(s.cities[hall]) or (chamber==2 and homes(s.who).is_empty())):tab=-1
+  if tab==7 and (hall<0 or not hall_access(s.cities[hall])):tab=-1
   if tab in [10,15] and not by_id.has(equip_id):tab=-1
   if remote_active and tab<0 and ultimatum<0 and not s.offer and s.decisions.is_empty() and s.dialogs.is_empty():end_remote()
   if screen=="map" and s.won=="" and s.t>0 and s.decisions.is_empty():
@@ -1335,6 +1432,15 @@ func _process(dt):
  sfx_tick()
  queue_redraw()
 
+
+# 终局 Boss 战燃曲触发条件：第 4 幕（非代行者路线）且场上有存活的执政或天理 Boss。
+func boss_music_active():
+ if screen!="map" or s.is_empty():return false
+ if int(s.get("route",0))==2:return false
+ if int(s.get("era",0))<4:return false
+ for u in s.units:
+  if u.kind=="boss" and u.hp>0:return true
+ return false
 
 # 核心战斗/交互短音效：挥砍、元素反应、火箭、城防警报、宝箱/仙灵。
 
@@ -1450,31 +1556,9 @@ func deliberate(key,v):
   "hprev":dossier=maxi(0,dossier-1)
   "hnext":
    if h!=null:dossier=mini(dossier+1,int((h.history.size()-1)/2.0))
-  "manage":
-   if observing and district>=0 and s.cities[district].f==s.who:
-    pick(["","hall",district])
-   elif district==hall:tab=8
-   else:hint("请亲自前往该城市的市政厅")
-  "staff":
-   var cur=court.stationed(district)
-   enlisted=not court.heroes.is_empty()
-   person=cur.pid if cur!=null else -1
-   chamber=0
-   dossier=0
-  "autoon":court.all_plans(1)
-  "autooff":court.all_plans(0)
   _:
-   if key.begins_with("cab"):chamber=v;enlisted=false;person=-1;dossier=0
-   elif key.begins_with("person"):person=v;dossier=0
+   if key.begins_with("person"):person=v;dossier=0
    elif key.begins_with("post") and enlisted:court.assign(h,v,district);dossier=0
-   elif key.begins_with("path"):court.choose_path(s.who,v)
-   elif key.begins_with("plan"):court.set_plan(s.cities[district],v)
-   elif key.begins_with("auth"):
-    var field=["levy","science","guard"][v]
-    me[field]=not me[field]
-    if field=="guard" and me.guard:
-     for u in troops(s.who):
-      if u.order==0:u.manual=false
 
 func _notification(what):
  if what==NOTIFICATION_WM_CLOSE_REQUEST:shutdown()
@@ -1493,7 +1577,7 @@ func use_near():
  aiming=false
  player.dest=player.p
  page=0
- if options.is_empty():hint("请靠近市政府、兵营、友军或探索地点。魔物巢穴需战斗摧毁。")
+ if options.is_empty():hint("请靠近市政府、兵营、友军、地脉之花或探索地点。魔物巢穴需战斗摧毁。")
  elif options.size()==1:pick(options[0])
  else:tab=9
 
@@ -1502,23 +1586,39 @@ func pick(a):
  hall=-1
  match a[1]:
   "hall":
+   # 实体市政厅 / 远程市政厅都记录进入前状态，关闭视图后由 end_remote 还原跟随与镜头。
+   var direct_hall=not remote_active
+   if direct_hall:
+    remote_prev_observing=observing
+    remote_prev_watching=watching
+    remote_active=true
    hall_section=0
    hall=idx
    city=idx
    ruin_id=city%7
    reconcile(s.cities[city].f)
    tab=8
-  "army":city=idx;sub=1;tab=0
+   # 直接进入市政厅（F / 观察远程）立即居中；经 remote_hall 进入的调用由最终 tab 决定是否居中（talents / demolish 不抢镜头）。
+   if direct_hall:center_city_cam()
+  "army":
+   # 靠近兵营按 F：直接进入「全国军务 → 征募与雇佣」并高亮该城。
+   city=idx
+   army_tab=0
+   army_focus_city=idx
+   recruit_page=0
+   tab=2
   "unit":outfit([by_id[idx]],true)
-  "scholar":ruin_id=idx;tab=12
+  "scholar":ruin_back=-1;ruin_id=idx;tab=12
   "spot":
-   if idx.kind=="ruin":ruin_id=idx.i;tab=12
+   if idx.kind=="ruin":ruin_back=-1;ruin_id=idx.i;tab=12
    else:tab=-1;interact(idx)
   "dragon":
    if story.return_to_dragon(idx.i):chime(1)
    else:hint("需要持有该国神之心、世界论文≥60，且古龙大权尚未归还")
   "purify":
    if crises.purify_mondstadt():chime(1)
+  "ley":
+   if progression.activate_ley(idx):chime(1)
  chime(2)
 
 func choices():
@@ -1531,6 +1631,15 @@ func choices():
 
 func extra(key,v,c):
  if key=="lobby":lobby(c);return true
+ if key=="wonder":
+  progression.start_wonder(s.cities[city])
+  return true
+ if tab==10 and key.begins_with("relic_equip"):
+  progression.set_active_relic(int(key.substr(11)))
+  return true
+ if tab==29 and key.begins_with("crystal_relic:"):
+  progression.exchange_relic(int(key.get_slice(":",1)))
+  return true
  if key=="formation_cycle":
   s.formation=(int(s.get("formation",0))+1)%3
   hint("编队阵型切换："+["均衡阵","护卫方阵","散兵抗爆阵"][s.formation])
@@ -1640,7 +1749,14 @@ func extra(key,v,c):
   if put:s.bag[v]-=1
   return true
  match key:
-  "municipal":tab=8;reconcile(c.f)
+  "municipal":
+   if not remote_active:
+    remote_prev_observing=observing
+    remote_prev_watching=watching
+    remote_active=true
+   tab=8
+   reconcile(c.f)
+   center_city_cam()
   "orders":open(2)
   "market":
    tab=11
@@ -1653,14 +1769,13 @@ func extra(key,v,c):
   "equipment_shop":tab=11;sub=1;shop_page=false
   "shop_next":shop_page=not shop_page
   "envoys":desk_action("v:foreign",c)
-  "policies":tab=13
   "elements":tab=14
   "town_help":tab=17
   "scholar":sponsor(c,ruin_id,s.who)
   "cycle_ruin":
    var known=known_ruins()
    if known.size():ruin_id=known[(known.find(ruin_id)+1)%known.size()]
-  "inspect":tab=12
+  "inspect":ruin_back=-1;tab=12
   "recall":
    for u in s.units:
     if u.kind=="scholar" and u.f==s.who and u.target==ruin_id:u.back=true
@@ -1718,6 +1833,8 @@ func expansion(key,v,c):
 func begin_site(k):
  var c=s.cities[city]
  if c.f!=s.who or hall!=city:return
+ # 从 Civ 6 城市视图（tab 0 / 8）进入选址：完成后无缝回到城市视图继续规划下一座建筑。
+ return_to_city=tab in [0,8]
  plot_kind=k
  tab=-1
  placing=true
@@ -1732,6 +1849,10 @@ func begin_site(k):
 func stop_site():
  placing=false
  soil_view=previous_soil
+ if return_to_city:
+  return_to_city=false
+  tab=0
+  sub=0
 
 func watch_at(at):
  watching=-1
@@ -1804,7 +1925,6 @@ func modes(key,c):
    return true
   "newsbackground":pass
   "jfold":journal_fold=not journal_fold;return true
-  "mfold":minimap_fold=not minimap_fold;return true
   "track_fold":track_open=not track_open;return true
   "newsnow":news_offset=0
   "newsold":news_offset=mini(maxi(0,s.feed.size()-4),news_offset+4)
@@ -1836,10 +1956,6 @@ func modes(key,c):
    if observing and tab<0 and watching>=0 and s.cities[watching].f==s.who:
     detach()
     pick(["","hall",watching])
-  "local_training":
-   if tab==8 and hall_access(c) and city==hall and c.f==s.who and c.build[5]>0:
-    sub=1
-    tab=0
   "resume_hero":
    observing=false
    watching=-1
@@ -1904,6 +2020,80 @@ func commerce_action(key,c):
  return true
 
 
+# 宏观管理重构：城市方针 / 全局科技树 / 全国军务 的按钮路由。
+func escort_hire(c):
+ if c==null or c.build[5]<1:
+  hint("需要兵营才能随行雇佣")
+  return
+ if roster_army().size()>=FOLLOW_LIMIT:
+  hint("随从部队已满")
+  return
+ var recruit=hire_guard(c,true)
+ if recruit!=null:
+  recruit.member=true
+  assign(recruit,1)
+  selected=recruit.uid
+
+func macro_action(key,c):
+ if key.begins_with("policy_"):
+  var parts=key.split(":")
+  var idx=int(parts[1]) if parts.size()>1 else 0
+  match parts[0]:
+   "policy_sel":
+    if idx>=0 and idx<s.cities.size() and s.cities[idx].f==s.who:district=idx
+   "policy_set":
+    if district>=0 and district<s.cities.size() and s.cities[district].f==s.who:
+     court.set_policy(s.cities[district],idx)
+     hint(CAPS[district]+" 方针改为 "+court.POLICY[clampi(idx,0,court.POLICY.size()-1)])
+   "policy_all":
+    court.all_policies(0 if idx==0 else 1)
+   "policy_prior":
+    if district>=0 and district<s.cities.size() and s.cities[district].f==s.who:
+     s.cities[district].prior=clampi(idx,0,3)
+     hint(CAPS[district]+" 劳力分配优先："+["自动","粮食","木材","矿石"][s.cities[district].prior])
+   "policy_build":
+    if idx>=0 and idx<s.cities.size() and s.cities[idx].f==s.who:
+     remote_hall(idx)
+     sub=0
+     tab=0
+     center_city_cam()
+   "policy_demolish":
+    if idx>=0 and idx<s.cities.size() and s.cities[idx].f==s.who:
+     remote_hall(idx)
+     teardown=-1
+     tab=27
+  return true
+ if key.begins_with("tech_start:"):
+  tech_tree.start(s.who,key.get_slice(":",1))
+  return true
+ if key=="tech_scholar":sponsor_auto(ruin_id);return true
+ if key=="tech_inspect":ruin_back=32;tab=12;return true
+ if key=="back_tech":ruin_back=-1;open(32);return true
+ if key=="army_tab0" or key=="army_tab1":
+  army_tab=0 if key=="army_tab0" else 1
+  return true
+ if key.begins_with("army_kind:"):
+  army_kind=clampi(int(key.get_slice(":",1)),10,12)
+  return true
+ if key.begins_with("army_cpage:"):
+  recruit_page=maxi(0,int(key.get_slice(":",1)))
+  return true
+ if key.begins_with("rec_train:"):
+  var job=int(key.get_slice(":",1))
+  var ci=int(key.get_slice(":",2))
+  if ci>=0 and ci<s.cities.size() and s.cities[ci].f==s.who and job in [10,11]:
+   queue(s.cities[ci],job)
+  return true
+ if key.begins_with("rec_hire:"):
+  var hi=int(key.get_slice(":",1))
+  if hi>=0 and hi<s.cities.size() and s.cities[hi].f==s.who:hire_guard(s.cities[hi])
+  return true
+ if key.begins_with("rec_escort:"):
+  var ei=int(key.get_slice(":",1))
+  if ei>=0 and ei<s.cities.size():escort_hire(s.cities[ei])
+  return true
+ return false
+
 # V09 远程政务。所有操作走与市政府相同的队列与权限检查。
 
 func remote_hall(idx):
@@ -1942,17 +2132,29 @@ func desk_action(key,c):
    if cs.is_empty():hint("建立城市后可以招募人才");return
    remote_hall(cs[0].idx)
    cabinet(0)
-  "build","science":
+  "cities":
+   var own_cities=homes(s.who)
+   if not own_cities.is_empty() and (district<0 or district>=s.cities.size() or s.cities[district].f!=s.who):district=own_cities[0].idx
+   open(33)
+  "build":
    desk_page=0
-   open(23 if key=="v:build" else 24)
+   open(23)
+  "science":
+   # 科研不再经过选城页：直接打开全局科技树。
+   open(32)
   "next":desk_page+=1
   "prev":desk_page=maxi(0,desk_page-1)
   "visit":
    if s.cities[j].f!=s.who:return
-   sub=0 if tab==23 else 2
+   sub=0
    remote_hall(j)
-   cam=s.cities[j].p
    tab=0
+   center_city_cam()
+  "army":
+   army_tab=0
+   army_focus_city=-1
+   recruit_page=0
+   open(2)
   "foreign":
    decision=""
    sub=0
@@ -1995,13 +2197,10 @@ func desk_action(key,c):
    else:hint("同盟或停战期间不能宣战")
    decision=""
   _:
-   if c.f!=s.who or (hall!=city and not (tab==19 and sub==1)):return
+   if c.f!=s.who or hall!=city:return
    match parts[1]:
     "back":tab=0
-    "focus":tab=26
     "details":teardown=-1;tab=27
-    "mode":
-     if j!=c.focus and not industry.choose(c,j):hint("发展方向仍在调整期")
     "drop":teardown=j
     "remove":
      if teardown>=0 and not industry.demolish(c,teardown):hint("有同类工程或驻军名额不足")

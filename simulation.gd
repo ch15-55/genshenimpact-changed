@@ -29,9 +29,7 @@ const GOODS = ["金钱","粮食","木材","矿石"]
 const BUILD = ["农场","伐木场","冶矿厂","住宅","城墙","兵营","","研究所","",""]
 const KINDS=[0,1,2,3,4,5,7]
 const IMPACT = ["粮食增产","木材增产","矿石增产","人口上限 +20","耐久 +1000","驻军 +5","", "加快研究"]
-const TECH = ["农业","工业","军事","行政","元素"]
-const FOCUS = ["均衡发展","鼓励生育","全民征兵","自由贸易","重工业优先","闭关锁国","战时经济"]
-const TROOP = ["普通士兵","弓兵"]
+const TROOP = ["正规步兵","正规弓兵"]
 const TAX = ["低税收","均衡税收","高税收"]
 const ORDERS = ["驻守","跟随","行军","撤退","巡逻","护送","进攻"]
 const PORT = ["强袭","攻城","侵蚀"]
@@ -39,6 +37,7 @@ const LEGACY_FILE = "user://epoch_v09.save"
 const FILE = "user://epoch_v091.save"
 const MERC_PRICE=90
 var court=preload("res://court.gd").new()
+var tech_tree=preload("res://tech_tree.gd").new()
 const SIZE=Vector2(64000,40000)
 const LOTS=[Vector2(-128,-76),Vector2(-188,44),Vector2(157,-82),Vector2(-86,113),Vector2(-32,-169),Vector2(112,36),Vector2(-93,23),Vector2(25,-94),Vector2(35,135),Vector2(192,89),Vector2(106,145),Vector2(-165,126),Vector2(-218,-42),Vector2(-126,-156),Vector2(80,-177),Vector2(185,-151),Vector2(218,4),Vector2(-19,207),Vector2(-99,196),Vector2(84,214)]
 # 旧物品编号保留空位，避免旧档中的坐骑、箭矢与武器错位。
@@ -64,6 +63,7 @@ const EVENTS=[
 var battle=preload("res://combat.gd").new()
 var story=preload("res://story_events.gd").new()
 var crises=preload("res://crises.gd").new()
+var progression=preload("res://progression.gd").new()
 var boss_alive=[false,false,false,false,false]
 var by_id={}
 var local_targets={}
@@ -170,9 +170,11 @@ func init_session():
  battle.bind(self)
  story.bind(self)
  crises.bind(self)
+ progression.bind(self)
  for u in s.units:battle.check_rank(u)
  industry.g=self
  towns.bind(self)
+ tech_tree.bind(self)
  court.bind(self)
  industry.bind(self)
  trade.bind(self)
@@ -260,7 +262,7 @@ func start(id,limit):
  by_id.clear()
  fx.clear()
  for i in 9:
-  s.n.append({r=[360.0,90.0,160.0,100.0],demand=6.0,cover=75.0,ore_progress=0.0,founded=0,tax=1,policy=0,tech=[0,0,0,0,0],research=-1,clock=0.0,auto=i!=id,credit=[0,0,0,0,0],ally=i==id,helped=false,ai=4+i,truce=0.0,trade=false})
+  s.n.append({r=[360.0,90.0,160.0,100.0],demand=6.0,cover=75.0,ore_progress=0.0,founded=0,tax=1,tech=[0,0,0,0,0],tech_done=[],research_id="",tech_clock=0.0,auto=i!=id,credit=[0,0,0,0,0],ally=i==id,helped=false,ai=4+i,truce=0.0,trade=false})
  # 降临者开荒补给：支付 80 金 30 粮接管、55 金启动首项科研后仍够建首座建筑。
  if id==7: me.r=[200.0,80.0,100.0,30.0]
  var loc=atlas.capital+[atlas.free]+atlas.towns
@@ -441,7 +443,7 @@ func sync_work(c):
   for item in c.works:
    if not item.hold:w=item;break
   c.task=w.kind;c.clock=industry.eta(c,w);c.jobsite=w.site
-func beds(c):return (5 if c.idx<7 else 3)+5*c.build[5]
+func beds(c):return (5 if c.idx<7 else 3)+5*c.build[5]+progression.wonder_beds_bonus(c)
 func slots_used(c):
  var n=pending(c,10)+pending(c,11)
  # 远征、随行及外地旅人雇走的士兵也保留编制，阵亡或调防后才腾出名额。
@@ -553,16 +555,6 @@ func work_tick(c):
  for w in completed:finish(c,w)
  sync_work(c)
 
-func study(f,k):
- var a=s.n[f]
- if a.research!=-1 or a.tech[k]>=3:
-  if f==s.who:hint("已有在研科技或该项已满级")
-  return
- if pay(f,[research_cost(f,k)]):
-  a.research=k
-  a.clock=120.0+60*a.tech[k]
-  if f==s.who:wild.teach("research")
-
 func finish(c,w=null):
  if w==null:
   if c.works.is_empty():return
@@ -570,11 +562,20 @@ func finish(c,w=null):
  var k=w.kind
  c.jobsite=w.site
  c.works.erase(w)
- if k>=10 and k<17:
+ if k==progression.WONDER_KIND:
+  progression.complete_wonder(c)
+  sync_work(c)
+  return
+ elif k>=10 and k<17:
   var u=spawn(c.f,facility(c,5)+Vector2(0,33),"army",k-10)
   u.base=c.idx
   if court.trait_at(c)=="martial":u.training_atk=int(round(10.0*court.trait_power(c)))
   industry.train(c,u)
+  # 纳塔 · 圣火燃素祭坛：全国新训士兵出场即为 Lv.3 老兵。
+  if c.f==s.who and progression.wonder_active(5):
+   u.level=maxi(3,int(u.get("level",1)))
+   u.xp=0
+   battle.check_rank(u)
  else:
   towns.on_complete(c,k)
   if k<10:c.build[k]+=1
@@ -622,8 +623,9 @@ func capture(c,f):
    else:c.stock[j]=0.0
  court.displace(c,old)
  court.ceasefire(old,f)
- c.plan=1 if f<8 and s.n[f].auto else 0
+ c.policy=1 if f<8 and (f!=s.who or s.n[f].get("auto",false)) else 0
  c.record="政权更替，待重新部署"
+ c.reports=[]
  if old<8:
   for guard in troops(old):
    if guard.base==c.idx:
@@ -664,6 +666,7 @@ func capture(c,f):
  c.occupied=s.t+40
  c.works.clear()
  sync_work(c)
+ tech_tree.sync_city(c)
  if f==s.who:
   s.owned=true
   if old<7:s.threat+=10
@@ -694,8 +697,7 @@ func harvest(c):
  var hands=mini(c.pop,c.workers[0])+c.militia
  var slots=towns.farm_slots(c)
  var base=slots*minf(1.0,float(hands)/(farms*3))+(25.0*farms+(13 if c.idx<7 else 0)-slots)*minf(1.0,float(hands)/slots)
- var a=s.n[c.f]
- return wild.impairment(c,0)*industry.harvest(c)*base*quality/farms*(1+.10*a.tech[0])*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="harvest" else 1.0)*(.75 if a.policy==4 else (1.25 if a.policy==1 else 1.0))*story.abyss_food_mult()*crises.food_mult(c)
+ return wild.impairment(c,0)*industry.harvest(c)*base*quality/farms*tech_tree.food_mult(c.f)*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="harvest" else 1.0)*story.abyss_food_mult()*crises.food_mult(c)
 func army_rations(c):
  var cost=0
  var capital=seat(c.f)==c.p
@@ -765,10 +767,10 @@ func settle_day(c,ice):
  if f==s.who:s.profit+=gold
  c.output[0]=delta
  c.unpaid=minf(rations,maxf(0,-balance))
- var change=[2,0,-3][a.tax]+(3 if f==6 and ice else 0)-(5 if delta<0 else 0)
+ var change=[2,0,-3][a.tax]+(3 if f==6 and ice else 0)-(5 if delta<0 else 0)+tech_tree.mood_day(f)
  if court.trait_at(c)=="care":change+=2.0*court.trait_power(c)
- if a.policy==5:change+=2
- if a.policy==6:change-=2
+ # 安抚民生：满意度恢复加速（正向变化 ×1.5 并额外 +1；负向变化也减免 +1）。
+ if c.policy==6:change=change*1.5+1.0 if change>0.0 else change+1.0
  if c.occupied>s.t:change-=2
  c.mood=clampf(c.mood+change,0,100)
  invest_food(c,delta,demand)
@@ -802,34 +804,31 @@ func economy(c):
  var r=a.r
  var prev=r.duplicate()
  var home=f==s.who and domestic()
+ tech_tree.sync_city(c)
  c.militia=0
  if f==5 and s.who==5:
   for u in around(c.p):
    if u.f==f and u.kind=="army" and u.order==0 and u.aim==-1 and territory(u.p)==c.idx:c.militia+=1
  if c.has("damage") and not c.damage.is_empty() and s.t-c.fire>=30:c.damage.clear()
  if not c.works.is_empty():work_tick(c)
- if c.pop>0 and c.hp<c.maxhp and s.t-c.fire>=20:c.hp=minf(c.maxhp,c.hp+(6.5 if c.focus==3 else 5.0))
+ # 军事要塞：城防恢复 +30%（5.0 → 6.5）。
+ if c.pop>0 and c.hp<c.maxhp and s.t-c.fire>=20:c.hp=minf(c.maxhp,c.hp+(6.5 if c.policy==4 else 5.0)*progression.wonder_repair_mult(c.f))
  towns.balance(c,a)
  towns.shift(c)
  var civic_trait=court.trait_at(c)
  var eff=1.2 if c.mood>=90 else (1.1 if c.mood>=70 else (1.0 if c.mood>=50 else (0.85 if c.mood>=30 else (0.6 if c.mood>=10 else 0.14))))
- var industry_bonus=industry.output(c)*((1.0+0.15*court.trait_power(c)) if civic_trait=="industry" else 1.0)
- if a.policy==2:eff*=0.78
+ var industry_bonus=industry.output(c)*((1.0+0.15*court.trait_power(c)) if civic_trait=="industry" else 1.0)*tech_tree.resource_mult(f)
  if f==3 and c.workers[1]>0:eff*=1.04
  r[2]+=wild.impairment(c,1)*industry_bonus*eff*c.actual[1]*(.32/DAY)*sqrt(float(b[1]))
- r[3]+=wild.impairment(c,2)*industry_bonus*eff*c.actual[2]*(.22/DAY)*(1.3 if home and f==1 else 1.0)*(sqrt(float(b[2]))+a.tech[1]*.12)*(1.45 if a.policy==4 else 1.0)
+ r[3]+=wild.impairment(c,2)*industry_bonus*eff*c.actual[2]*(.22/DAY)*(1.3 if home and f==1 else 1.0)*sqrt(float(b[2]))
  towns.refine(c,a)
  c.output=[c.output[0],(r[2]-prev[2])*DAY,(r[3]-prev[3])*DAY]
  for j in 4:c.stock[j]=maxf(0,c.stock[j]+r[j]-prev[j])
- if a.research>=0 and a.arrears<5:
-  a.clock-=1.0/maxi(1,homes(f).size())*(1.4 if home and f==3 else 1.0)*((1.0+0.2*court.trait_power(c)) if civic_trait=="scholar" else 1.0)*(1.4 if court.active(f,0,3) else 1.0)*(0.55+0.25*b[7])*(1.55 if f==3 else 1.0)*(0.65 if alive(0) else 1.0)*(1.0+0.08*int(s.get("paper_tier",0)))*crises.research_mult(f)
-  if a.clock<=0:
-   a.tech[a.research]+=1
-   if f==s.who:note(TECH[a.research]+"研究完成")
-   a.research=-1
+ # 全国科技树：每座城市（含研究所）各自贡献科研速度，汇总推进当前在研节点。
+ tech_tree.advance(f,c)
 
 func price(i,g):
- return roundi((1.30 if court.active(s.who,0,2) else 1.0)*clampf(24-s.n[i].r[g]*0.034+ (3 if s.n[i].trade else 0),10,30)*(1.35 if me.policy==3 else 1.0))
+ return roundi(clampf(24-s.n[i].r[g]*0.034+(3 if s.n[i].trade else 0),10,30))
 func send(i,what,g=1):
  if homes(i).is_empty() or i==s.who:return
  if s.units.any(func(u):return u.f==s.who and u.target==i and u.mission==what and not u.back):
@@ -950,6 +949,8 @@ func hurt(u,v,amount,reaction_hit=false):
  if v.hp<=0:return
  if amount>0 and v.kind=="army" and authorized(u,v.f):first_strike(u,v.f)
  if not reaction_hit and terrain(v.p)==6:amount*=.78
+ # 天穹解析：对天理（f=9）与深渊阵营（abyss 标记单位）伤害 +18%。
+ if u.f>=0 and u.f<8 and (v.f==9 or bool(v.get("abyss",false))):amount*=tech_tree.celestia_mult(u.f)
  if not reaction_hit and v.kind=="hero" and u.f==9:amount*=maxf(.67,1.0-.04*s.evidence)
  if u.f==9 and v.f==s.who:amount*=1.0-0.07*float(int(s.get("ward",0)))
  if u.f==s.who and v.f==9 and u.kind in ["hero","army"]:amount*=1.0+0.06*float(int(s.get("paper_tier",0)))
@@ -1025,6 +1026,8 @@ func hurt(u,v,amount,reaction_hit=false):
  if v.has("species"):crises.on_kill(v,u)
  wild.defeated(u,v)
  if u.kind=="army" and not u.vision:u.roll=minf(u.roll,s.t+1)
+ if u.uid==player.uid:progression.add_fury(10.0,"击破敌军")
+ progression.on_kill_enemy(u,v)
 
 func ground_speed(t):return [1.0,.72,.78,.9,.67,1.34,.61,.8,1.34][t]
 func walk(u,to,dt,speed,manual=false):
@@ -1033,6 +1036,7 @@ func walk(u,to,dt,speed,manual=false):
  # 空间执政光环：存活的「空间」执政使我方单位移速 −12%。
  if boss_alive[1] and u.f==s.who and u.kind in ["hero","army"]:rate*=.88
  if u.kind=="army" and u.f==0 and (u.get("elite",false) or crises.mondstadt_blessing()):rate*=1.15
+ if u.kind in ["hero","army","officer"]:rate*=progression.speed_bonus(u)
  if float(u.get("ration_save",0.0))>s.t:rate*=1.0
  if u.food<=0:rate*=.55
  if wild.set_bonus(u):rate*=1.30
@@ -1098,9 +1102,9 @@ func actor(u,dt,dir,run):
   "hero":
    if u.f==5 and u.active>s.t+14.64:return
    var moving=dir!=Vector2.ZERO
-   var sprint=run and moving and u.stamina>1.0
-   if sprint:u.stamina=maxf(0.0,u.stamina-24.0*dt)
-   else:u.stamina=minf(100.0,u.stamina+16.0*dt)
+   # v1.0-rc2：无限体力 —— 长按 Shift 全图无限疾跑，不再消耗体力。
+   u.stamina=100.0
+   var sprint=run and moving
    if moving:u.dest=(u.p+dir*14).clamp(Vector2(5,5),SIZE-Vector2(5,5))
    walk(u,u.dest,dt,(120 if u.f==0 else 98)*(1.65 if sprint else 1.0),moving)
   _:battle.fight(u,dt)
@@ -1146,9 +1150,24 @@ func supply():
    u.dest=c.p
  for c in s.cities:
   if c.f>=8:continue
-  var victim=closest(c.p,around(c.p).filter(func(u):return u.hp>0 and u.kind not in ["folk","civilian","officer","den"] and enemy(c.f,u.f)))
+  var dmg=10.0*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="defense" else 1.0)*tech_tree.tower_mult(c.f)
+  var foes=around(c.p).filter(func(u):return u.hp>0 and u.kind not in ["folk","civilian","officer","den"] and enemy(c.f,u.f))
+  # 稻妻 · 鸣神雷光炮台：首都城防炮变为 3 目标连锁雷弧并附雷。
+  if progression.wonder_active(2) and progression.capital_of(c):
+   var extra=[]
+   for v in foes:
+    if v.p.distance_to(c.p)<150.0:extra.append(v)
+   extra.sort_custom(func(a,b):return a.p.distance_squared_to(c.p)<b.p.distance_squared_to(c.p))
+   if not extra.is_empty():
+    var src={f=c.f,p=c.p,xp=0,kind="tower",vision=false,gear=[-1,-1,-1],uid=-1,em=10,insight=0,reaction_bonus=0.0,hp=1}
+    for k in mini(3,extra.size()):
+     var v=extra[k]
+     battle.effect(c.p,0,2,"弧",.24,v.p)
+     battle.deal(src,v,dmg*1.15,2)
+    continue
+  var victim=closest(c.p,foes)
   if victim!=null and victim.p.distance_to(c.p)<98:
-   hit({f=c.f,p=c.p,xp=0,kind="tower",vision=false},victim,10*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="defense" else 1.0)*(2 if court.active(c.f,1,3) else 1))
+   hit({f=c.f,p=c.p,xp=0,kind="tower",vision=false,gear=[-1,-1,-1],uid=-1,em=10,insight=0,reaction_bonus=0.0,hp=1},victim,dmg)
 
 func interact(z):
  if z.kind not in ["nail","box"] or player.p.distance_to(z.p)>TOUCH:return false
@@ -1360,6 +1379,7 @@ func tick(dt,dir=Vector2.ZERO,run=false):
  battle.step(dt)
  story.tick(dt)
  crises.tick(dt)
+ progression.tick(dt)
  var busy=s.units.size()>350
  var lane=roundi(s.t*20)&1
  for u in s.units:
@@ -1422,7 +1442,6 @@ func territory(p):
 func domestic():
  var i=territory(player.p)
  return i!=-1 and s.cities[i].f==s.who
-func research_cost(f,k):return ceili((55+25*s.n[f].tech[k])*(.75 if f==3 and s.who==3 and domestic() else 1.0))
 func reconcile(f):
  var cs=homes(f)
  if cs.is_empty() or f>=8:return
@@ -1435,14 +1454,14 @@ func reconcile(f):
 func sponsor(c,i,f):
  if f==s.who and not s.expedition[i].seen:
   hint("先亲自靠近古龙遗迹，再派遣学者")
-  return
+  return false
  if c.pop<2 or c.f>=8 or (c.f!=f and (f!=7 or enemy(c.f,f))) or enemy(i,f) or (c.f!=f and enemy(i,c.f)):
   if f==s.who:hint("缺少平民、城市无主或遗迹处于敌对国")
-  return
+  return false
  if s.units.any(func(u):return u.f==f and u.kind=="scholar" and u.target==i and not u.back):
   if f==s.who:hint("本方已有学者负责此处")
-  return
- if not pay(f,[SCHOLAR_GOLD]):return
+  return false
+ if not pay(f,[SCHOLAR_GOLD]):return false
  lose(c,1)
  var u=spawn(f,facility(c,7),"scholar")
  u.target=i
@@ -1452,6 +1471,21 @@ func sponsor(c,i,f):
   note("学者出发，前往"+NAMES[i]+"遗迹")
   s.taught_scholar=true
   wild.teach("scholar")
+ return true
+
+# 全局科技树底部学者栏：自动从人口最充裕的己方城市派出学者（保留 1 名居民）。
+func sponsor_auto(ruin_i):
+ var cs=homes(s.who)
+ if cs.is_empty():
+  hint("尚无城市：可前往友邦市政厅「资助学者」")
+  return false
+ var best=null
+ for c in cs:
+  if c.pop>=2 and (best==null or c.pop>best.pop):best=c
+ if best==null:
+  hint("没有人口充裕的城市（至少保留 1 名居民）")
+  return false
+ return sponsor(best,ruin_i,s.who)
 func scholarship():
  for f in 7:
   reconcile(f)
@@ -1469,20 +1503,38 @@ func scholarship():
     u.hp=0
    continue
   if u.ice>s.t or u.p.distance_squared_to(u.dest)>9:continue
-  s.papers+=1
-  var tier=int(s.get("paper_tier",0))
-  var marks=[100,250,500]
-  while tier<marks.size() and s.papers>=marks[tier]:
-   tier+=1
-   s.paper_tier=tier
-   note("世界论文突破 %d 篇 · 学界回响：全国科研 +%d%%、对天理增伤 +%d%%"%[marks[tier-1],tier*8,tier*6])
-  if u.f==s.who:
-   s.results+=1
-   if s.results%20==0:
-    s.evidence+=1
-    wild.teach("evidence")
-    credit(u.target,2,8)
-   if s.results in [20,40]:note("遗迹研究解锁 · "+{20:"破界刃",40:"星幕甲"}[s.results])
+  var reps=1
+  # 须弥 · 教令院智慧穹顶：遗迹学者产出 +50%（每 2 次交付额外结算 1 篇）。
+  if u.f==s.who and progression.wonder_active(3):
+   u.scholar_acc=float(u.get("scholar_acc",0.0))+0.5
+   if float(u.scholar_acc)>=1.0:
+    u.scholar_acc=float(u.scholar_acc)-1.0
+    reps+=1
+  # 地脉共鸣（ele_2）：遗迹学者论文产出 +25%。
+  if u.f>=0 and u.f<8 and tech_tree.has(u.f,"ele_2"):
+   u.paper_acc=float(u.get("paper_acc",0.0))+0.25
+   if float(u.paper_acc)>=1.0:
+    u.paper_acc=float(u.paper_acc)-1.0
+    reps+=1
+  for rep in reps:
+   _scholar_deliver(u)
+
+func _scholar_deliver(u):
+ s.papers+=1
+ if u.f==s.who:progression.add_starlight(2.0,"遗迹研究")
+ var tier=int(s.get("paper_tier",0))
+ var marks=[100,250,500]
+ while tier<marks.size() and s.papers>=marks[tier]:
+  tier+=1
+  s.paper_tier=tier
+  note("世界论文突破 %d 篇 · 学界回响：全国科研 +%d%%、对天理增伤 +%d%%"%[marks[tier-1],tier*8,tier*6])
+ if u.f==s.who:
+  s.results+=1
+  if s.results%20==0:
+   s.evidence+=1
+   wild.teach("evidence")
+   credit(u.target,2,8)
+  if s.results in [20,40]:note("遗迹研究解锁 · "+{20:"破界刃",40:"星幕甲"}[s.results])
 
 
 # The seven regional hinterlands use nearest original settlements, independently
@@ -1572,6 +1624,8 @@ func clear_nest(v,f):
   s.nests=int(s.get("nests",0))+1
   wild.teach("nest")
   note("清剿战利品 · 元素结晶 +%d"%reward)
+  progression.add_starlight(40.0 if v.get("abyss",false) else 25.0,"清剿巢穴")
+  if v.get("abyss",false):progression.try_relic_drop(0.35,"深渊传送门")
  for z in s.spots:
   if z.get("uid",-1)==v.uid:z.done=true
  if v.get("abyss",false):
@@ -1727,7 +1781,7 @@ func force_value(u):
 func front_strength(f,foe):
  var cs=homes(f)
  var n=s.n[f]
- var stats={cities=cs.size(),population=0,gold=n.r[0],food_days=n.cover/DAY,tech=n.tech[2],ready_power=0.0,home_power=0.0,other_wars=0}
+ var stats={cities=cs.size(),population=0,gold=n.r[0],food_days=n.cover/DAY,tech=tech_tree.military_level(f),ready_power=0.0,home_power=0.0,other_wars=0}
  for i in 8:
   if i!=foe and war(i,f):stats.other_wars+=1
  for c in cs:stats.population+=c.pop
@@ -2008,7 +2062,7 @@ func resolve_event(choice):
   "ley_tide":
    if opt==0:
     s.crystals+=6
-    if me.research>=0:me.clock=maxf(1.0,me.clock-25.0)
+    if str(me.get("research_id",""))!="":me.tech_clock=maxf(1.0,float(me.tech_clock)-25.0)
    else:
     me.r[0]+=25
     me.r[1]+=25

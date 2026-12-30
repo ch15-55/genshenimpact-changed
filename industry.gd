@@ -1,6 +1,5 @@
 extends RefCounted
-const MODES=["均衡","农业","工业","军事","商业"]
-const DESC=["各项按基础效率运作","粮食 +25%  人口增长 +20%  木矿 −15%","木矿 +25%  生产力 +15%  粮食 −20%","训练速度 +25%  城防恢复 +30%  民用施工 −20%","市场 +30%  商路 +20%  木矿 −15%"]
+# 功能建筑类型：农场 / 伐木场 / 冶矿厂 / 兵营 / 研究所（住宅、城墙不占功能用地）。
 const TYPES=[0,1,2,5,7]
 var g
 func bind(game):
@@ -11,12 +10,12 @@ func bind(game):
   for w in c.works:
    if w.kind<10:ordinals[w.kind]+=1
    if w.has("total"):continue
-   var old=60.0*w.cost if w.cost>0 else 13.0/(1+c.build[5]*.25)/(1.7 if g.s.n[c.f].policy in [2,6] else 1.0)
+   var old=60.0*w.cost if w.cost>0 else 13.0/(1+c.build[5]*.25)
    w.total=price(w.kind,ordinals[w.kind] if w.kind<10 else 1)
    w.time=w.total*clampf(w.time/old,0,1)
    w.cost=int(w.kind<10)
 func prepare(c):
- c.merge({focus=0,change_at=0.0,shifts=[],labor=0.0})
+ c.merge({shifts=[],labor=0.0})
 func limit(c):return 4+floori(c.pop/10.0)+(3 if c.idx<7 else 0)
 func used(c):
  var n=0
@@ -25,20 +24,16 @@ func used(c):
 func title(c):
  var b=c.build
  if b[5]>=3 and b[4]>=3:return "军事要塞"
- if b[0]>=3 and c.focus==1:return "农业重镇"
- if b[1]+b[2]>=4 and c.focus==2:return "工业重镇"
- if b[5]>=3 and c.focus==3:return "军事重镇"
- if c.focus==4 and g.s.units.any(func(u):return u.kind=="cart" and u.get("base",-1)==c.idx and u.get("partner",c.f)!=c.f and u.target>=0 and u.hp>0):return "商贸中心"
+ if b[0]>=3 and c.policy==2:return "农业重镇"
+ if b[1]+b[2]>=4 and c.policy==3:return "工业重镇"
+ if b[5]>=3 and c.policy==4:return "军事重镇"
+ if c.policy==5 and g.s.units.any(func(u):return u.kind=="cart" and u.get("base",-1)==c.idx and u.get("partner",c.f)!=c.f and u.target>=0 and u.hp>0):return "商贸中心"
  if b[7]>=3:return "科研中心"
  return "大都会" if c.pop>=100 else ""
-func choose(c,k):
- if k==c.focus or g.s.t<c.change_at:return false
- c.focus=k
- c.change_at=g.s.t+10*g.DAY
- return true
-func harvest(c):return [1,1,1.10,1.25][mini(3,c.build[0])]*[1,1.25,.80,1,1][c.focus]
-func growth(c):return (1.15 if c.build[0]>=3 else 1.0)*(1.20 if c.focus==1 else 1.0)
-func output(c):return (1.0+.1*maxi(0,c.build[1]+c.build[2]-2))*[1,.85,1.25,1,.85][c.focus]
+# 统一城市方针的产出修正（索引对应 court.POLICY 0..6）。
+func harvest(c):return [1,1,1.10,1.25][mini(3,c.build[0])]*[1.0,1.0,1.25,0.80,1.0,1.0,1.0][clampi(int(c.policy),0,6)]
+func growth(c):return (1.15 if c.build[0]>=3 else 1.0)*(1.20 if c.policy==2 else 1.0)*g.tech_tree.growth_mult(c.f)
+func output(c):return (1.0+.1*maxi(0,c.build[1]+c.build[2]-2))*[1.0,1.0,0.85,1.25,1.0,0.85,1.0][clampi(int(c.policy),0,6)]
 func train(c,u):
  var b=c.build[5]
  if b>=2:u.morale+=5
@@ -67,7 +62,12 @@ func average(c):return c.labor/c.shifts.size() if not c.shifts.is_empty() else l
 func power(c):
  if c.f>=8 or c.pop<=0:return 0.0
  var n=c.build[1]+c.build[2]
- return (15+.25*mini(c.pop,40)+average(c))*mood(c)*(1.15 if c.focus==2 else 1.0)*(1.15 if n>=6 else (1.1 if n==5 else 1.0))
+ var base=(15+.25*mini(c.pop,40)+average(c))*mood(c)*(1.15 if c.policy==3 else 1.0)*(1.15 if n>=6 else (1.1 if n==5 else 1.0))
+ # 枫丹 · 发条律庭枢纽：全国城市日生产力 +25%
+ if c.f==g.s.who and g.progression.wonder_active(4):base*=1.25
+ # 晶核工坊（ind_3）：全国生产力 +20%
+ base*=g.tech_tree.productivity_mult(c.f)
+ return base
 func price(k,n):
  if k>=10:return 20.0 if k==10 else 25.0
  if k<3:return float([45,60,75][k]*n)
@@ -76,18 +76,18 @@ func price(k,n):
 func rate(c,k):
  var f=c.f
  if f>=8:return 0.0
- var a=g.s.n[f]
  var p=power(c)/g.DAY
  var bonus=.65 if g.alive(0) else 1.0
  if g.s.who==2 and f==2 and k in [5,10,11]:bonus*=1.5
- if k>=10:
-  bonus*=[0,1,1.2,1.35,1.45,1.5][c.build[5]]*(1.25 if c.focus==3 else 1.0)
-  if a.policy in [2,6]:bonus*=1.7
-  if g.court.active(f,1,1):bonus*=1.35
+ if k>=10 and k<17:
+  # 军事要塞：训练速度 +25%；军阵操典（mil_2）：全国训练速度 +25%。
+  bonus*=[0,1,1.2,1.35,1.45,1.5][c.build[5]]*(1.25 if c.policy==4 else 1.0)*g.tech_tree.train_speed_mult(f)
   return minf(2.5,sqrt(p)*bonus*g.wild.impairment(c,5))
- bonus*=(1.0+a.tech[1]*.25)*(1.4 if f==4 else 1.0)
+ # 水车锯木（ind_1）：全国施工与建造速度 +20%。
+ bonus*=g.tech_tree.build_speed(f)*(1.4 if f==4 else 1.0)
  if g.court.trait_at(c)=="craft":bonus*=1.0+0.15*g.court.trait_power(c)
- if c.focus==3 and k not in [4,5]:bonus*=.8
+ # 军事要塞：民用施工（非城墙/兵营）−20%。
+ if c.policy==4 and k not in [4,5]:bonus*=.8
  return p*bonus
 func speed(c,w):
  if w.hold:return 0.0
@@ -116,6 +116,13 @@ func adjust(c,i,action):
    if flag:
     c.works.push_front(c.works.pop_at(i))
   "cancel":
+   # 首都奇观：按未完成进度退还 金/木/矿
+   if w.kind==g.progression.WONDER_KIND:
+    var frac=clampf(w.time/maxf(0.001,w.total),0,1)
+    for j in 4:g.s.n[c.f].r[j]+=float(g.progression.WONDER_COST[j])*frac
+    c.works.remove_at(i)
+    g.sync_work(c)
+    return
    if w.cost==0 and c.pop>=c.cap:
     g.hint("住房已满，无法安置退训居民")
     return

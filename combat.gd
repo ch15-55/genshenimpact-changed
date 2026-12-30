@@ -35,7 +35,7 @@ func bind(game):
  defend=-1
  until=0
 func init(u):
- u.merge({level=1,defense=0,gear=[-1,-1,-1] if u.kind=="hero" or (u.kind=="army" and u.job==0) else [-1,-1,-1,-1],frost_slow=0.0,em=100 if u.kind in ["hero","ruler"] else 10,reaction_bonus=0.0,crystal_ready=0.0,aura_end=0.0,ice=0.0,immune_ice=0.0,ice_power=0.0,ice_owner=-1,slow=0.0,shield=0.0,shield_end=0.0,haste=0.0,blessing=0.0,flame=0.0,regen=0.0,insight=0.0,invul=0.0,ec=0.0,qc=0.0,active=0.0,return_to=u.p,cycle=0,life=0.0,assist=false,aim=-1,scan=0.0,aggro=-1,angry=0.0,working=false,kick=Vector2.ZERO,step_at=0.0,base_hp=u.maxhp,dash_cd=0.0,wither=0.0,water_next=0.0})
+ u.merge({level=1,defense=0,gear=[-1,-1,-1] if u.kind=="hero" or (u.kind=="army" and u.job==0) else [-1,-1,-1,-1],frost_slow=0.0,em=100 if u.kind in ["hero","ruler"] else 10,reaction_bonus=0.0,crystal_ready=0.0,aura_end=0.0,ice=0.0,immune_ice=0.0,ice_power=0.0,ice_owner=-1,slow=0.0,shield=0.0,shield_end=0.0,haste=0.0,blessing=0.0,flame=0.0,regen=0.0,insight=0.0,invul=0.0,ec=0.0,qc=0.0,active=0.0,return_to=u.p,cycle=0,life=0.0,assist=false,aim=-1,scan=0.0,aggro=-1,angry=0.0,working=false,kick=Vector2.ZERO,step_at=0.0,base_hp=u.maxhp,dash_cd=0.0,wither=0.0,water_next=0.0,fury=0.0,dash_at=-99.0,res_hp=false})
  if u.f==4 and g.s.who==4 and u.kind not in ["hero","folk","civilian"]:u.maxhp*=1.25
  if u.kind=="hero" and u.f==7:
   u.maxhp=630.0
@@ -62,16 +62,24 @@ func ward(u,value,duration):
  if u.kind=="boss":value*=maxf(0.2,1.0-0.12*mini(3,int(s.get("seals",0))))
  if u.f==s.who and s.t<=float(s.get("trade_aura_until",0.0)):value*=1.0+float(s.get("trade_aura_shield",0.0))
  if u.kind=="army" and u.get("elite",false) and u.f==1:value*=1.15
+ # 编队共鸣 · 双岩：护盾强效 +25%
+ if u.uid==hero.uid or (u.f==s.who and u.kind in ["army","officer"]):value*=g.progression.shield_mult(u)
  if u.shield_end>s.t and u.shield>value:return
  u.shield=value
  u.shield_end=s.t+duration
  effect(u.p,25,1)
+ # 圣遗物 · 悠古的磐岩：主角获得护盾后强化周围友军元素伤害
+ if u.uid==hero.uid:g.progression.on_hero_shield()
 func mastery(u):
- return u.em+(90 if u.insight>s.t else 0)+(55 if u.gear[0]==4 else 0)+(60 if u.kind=="army" and u.get("elite",false) and u.f==3 else 0)
+ # 元素感知（ele_1）+20 / 天穹解析（ele_3）再 +40：本国全员元素精通。
+ var tech_em=g.tech_tree.mastery_bonus(u.f) if u.f>=0 and u.f<8 else 0.0
+ return u.em+tech_em+(90 if u.insight>s.t else 0)+(55 if u.gear[0]==4 else 0)+(60 if u.kind=="army" and u.get("elite",false) and u.f==3 else 0)+(80 if g.progression.res_has(3) and g.progression.in_team(u) else 0)
 func power(u):
  var rb=float(u.get("reaction_bonus",0.0))
  if s.t>float(s.get("craft_aura_until",0.0)):rb=0.0
- return mastery(u)*(1.0+rb)
+ # 地脉共鸣（ele_2）：元素反应伤害 +15%。
+ var react=g.tech_tree.reaction_mult(u.f) if u.f>=0 and u.f<8 else 1.0
+ return mastery(u)*(1.0+rb)*react
 func source(id,f):
  var u=g.by_id.get(id)
  if u!=null:return u
@@ -84,11 +92,23 @@ func thaw(v):
  reaction(v.p,"碎冰",6)
  effect(v.p,44,6)
  raw(source(v.ice_owner,v.ice_team),v,2.0*v.ice_power,false,true)
-func raw(u,v,damage,physical=false,reaction_hit=true):
- if v.get("asleep",false) or v.hp<=0 or v.invul>s.t or damage<=0:return
+func _icy(v):
+ return v.ice>s.t or (int(v.get("mark",-1))==6 and float(v.get("aura_end",0.0))>s.t)
+func _dodge_credit(v):
+ if v==null or v.uid!=hero.uid:return
+ if s.t-float(v.get("dash_at",-99.0))<=0.42 and s.t>=float(v.get("dodge_fury_at",0.0)):
+  v.dodge_fury_at=s.t+0.5
+  g.progression.add_fury(20.0,"闪避无敌帧")
+func raw(u,v,damage,physical=false,reaction_hit=true,pierce=0.0):
+ if v.get("asleep",false) or v.hp<=0 or damage<=0:return
+ if v.invul>s.t:
+  _dodge_credit(v)
+  return
  if v.kind=="officer" and (v.wounds>0 or v.post<0 or (v.post>0 and v.ready)):return
+ var prog=g.progression
  if not reaction_hit:
   var armor=g.wild.defense(v)
+  if pierce>0.0:armor*=1.0-pierce
   if u.kind=="army" and u.get("elite",false) and u.f==4:armor*=0.88
   if g.terrain(v.p)==8 and int(v.get("order",0))==0 and v.kind in ["army","hero"]:armor*=1.25
   damage*=100.0/(100.0+armor)
@@ -98,6 +118,14 @@ func raw(u,v,damage,physical=false,reaction_hit=true):
  if u.kind=="army" and u.get("elite",false) and u.f==7 and v.f>=8:damage*=1.2
  if int(s.get("formation",0))==1 and v.kind=="army" and v.get("member",false) and v.job==0:damage*=.88
  if int(s.get("formation",0))==2 and v.kind=="army" and v.get("member",false):damage*=.85
+ # ---- v1.0-rc2：圣遗物与编队共鸣增伤 / 减伤（元素伤害均走此处）----
+ if not physical:
+  if prog.has_relic(0) and float(v.get("relic_swirl_until",0.0))>s.t:damage*=1.25
+  if float(u.get("relic_geo_until",0.0))>s.t and prog.has_relic(1) and u.f==s.who and u.kind!="tower":damage*=1.2
+ if prog.has_relic(4) and u.uid==hero.uid and _icy(v):damage*=1.45
+ if prog.res_has(6) and prog.in_team(u) and _icy(v):damage*=1.25
+ if prog.res_has(1) and prog.in_team(u) and float(u.get("shield",0.0))>0.0 and float(u.get("shield_end",0.0))>s.t:damage*=1.15
+ if prog.res_has(7) and prog.in_team(v):damage*=0.85
  if v.shield_end>s.t and v.shield>0:
   var cost=minf(v.shield,damage)
   damage-=cost
@@ -119,11 +147,21 @@ func raw(u,v,damage,physical=false,reaction_hit=true):
  if damage>5 and (v.uid==hero.uid or u.uid==hero.uid):label(v.p,str(ceili(damage)),9 if v.uid==hero.uid else 7)
  g.hurt(u,v,damage,reaction_hit)
 func deal(u,v,dmg,e=-1,proc=true):
- if v.get("asleep",false) or v.hp<=0 or v.invul>s.t or (v.kind=="officer" and (v.post<0 or v.wounds>0 or (v.post>0 and v.ready))):return
+ if v.get("asleep",false) or v.hp<=0 or (v.kind=="officer" and (v.post<0 or v.wounds>0 or (v.post>0 and v.ready))):return
+ if v.invul>s.t:
+  _dodge_credit(v)
+  return
  if v.ice>0 and v.ice<=s.t:thaw(v)
  if v.hp<=0:return
  if e>=0 and e<7:attach(u,v,e)
- if v.hp>0:raw(u,v,dmg,e<0,false)
+ if v.hp>0:
+  var mult=1.0
+  var pierce=0.0
+  # 编队共鸣 · 双火：主角攻击 +20%（部队在 army_damage 中结算）
+  if u.uid==hero.uid and g.progression.res_has(5):mult*=1.2
+  # 圣遗物 · 深林的记忆：主角草元素伤害无视 25% 防御
+  if e==3 and u.uid==hero.uid and g.progression.has_relic(5):pierce=0.25
+  raw(u,v,dmg*mult,e<0,false,pierce)
  if proc and dmg>0 and u.get("blessing",0)>s.t and u.flame<=s.t and v.hp>0:
   u.flame=s.t+3
   effect(v.p,32,5)
@@ -147,6 +185,7 @@ func attach(u,v,e,propagate=true,swirl=true):
  v.aura_end=v.ice if frozen else 0
  var k=mini(old,e)*10+maxi(old,e)
  var scale=power(u)
+ var pyro_boost=g.progression.fire_relic_mult(u)
  var result=""
  var other=old if e in [0,1] else e
  match k:
@@ -171,7 +210,7 @@ func attach(u,v,e,propagate=true,swirl=true):
    ongoing(u,v,24,3,1.2*scale)
   25:
    result="超载"
-   var ol=1.15 if g.terrain(v.p)==3 else 1.0
+   var ol=(1.15 if g.terrain(v.p)==3 else 1.0)*pyro_boost
    effect(v.p,92,5,"超载",.63)
    for w in each(v.p,92,u.f):
     if w.uid!=v.uid:raw(u,w,2.0*scale*ol)
@@ -194,7 +233,7 @@ func attach(u,v,e,propagate=true,swirl=true):
     v.aura_end=v.ice
   45,56:
    result="蒸发" if k==45 else "熔化"
-   raw(u,v,2.0*scale*(1.15 if (k==45 and g.terrain(v.p)==3) or (k==56 and g.terrain(v.p)==2) else 1.0))
+   raw(u,v,2.0*scale*pyro_boost*(1.15 if (k==45 and g.terrain(v.p)==3) or (k==56 and g.terrain(v.p)==2) else 1.0))
   2,4,5,6:
    result="扩散"
    raw(u,v,1.5*scale)
@@ -214,6 +253,9 @@ func attach(u,v,e,propagate=true,swirl=true):
   reaction(v.p,result,e)
   effect(v.p,36,e)
   s.reactions+=1
+  # 圣遗物钩子：翠绿之影（扩散减抗）/ 如雷的盛怒（雷系反应缩 E 冷却）
+  if result=="扩散" and u.uid==hero.uid:g.progression.on_hero_swirl(v)
+  if result in ["感电","超载","激化","超导"]:g.progression.on_hero_thunder(u)
   if u.f==s.who:g.crises.on_reaction()
   if u.uid==hero.uid or (u.f==s.who and u.p.distance_to(hero.p)<=220.0):chain_feedback()
 func dots():
@@ -230,8 +272,8 @@ func dots():
   raw(u,v,z.dmg)
   effect(v.p,19,5 if z.kind==35 else 2)
   if z.left<=0:s.dots.remove_at(i)
-func field(u,p,r,kind,duration,period,dmg,ele):
- s.fields.append({id=u.uid,f=u.f,p=p,from=u.p,r=r,kind=kind,start=s.t,stop=s.t+duration,at=s.t+period,gap=period,dmg=dmg,e=ele})
+func field(u,p,r,kind,duration,period,dmg,ele,qmult=1.0):
+ s.fields.append({id=u.uid,f=u.f,p=p,from=u.p,r=r,kind=kind,start=s.t,stop=s.t+duration,at=s.t+period,gap=period,dmg=dmg,e=ele,q5=qmult})
 func areas():
  for i in range(s.fields.size()-1,-1,-1):
   var z=s.fields[i]
@@ -261,12 +303,14 @@ func areas():
     if z.kind=="wind":v.slow=s.t+1.3
     if z.kind=="storm":effect(u.p,0,2,"弧",.23,v.p)
     deal(u,v,z.dmg,z.e)
-    if z.kind=="nova" and v.hp>0:deal(u,v,74,5)
-   if z.kind=="nova":heal(u,135)
+    if z.kind=="nova" and v.hp>0:deal(u,v,74.0*float(z.get("q5",1.0)),5)
+   if z.kind=="nova":heal(u,135.0*float(z.get("q5",1.0)))
    if z.kind in ["meteor","nova","arrow"]:siege(u,z.p,z.r,z.dmg*.42)
   if z.stop<=s.t+.00001:s.fields.remove_at(i)
 func heal(u,n):
  if u.get("wither",0.0)>s.t:return
+ # 编队共鸣 · 双水：编队全员治疗效果 +25%
+ if g.progression.res_has(4) and g.progression.in_team(u):n*=1.25
  if u.has("hp") and u.hp>0:u.hp=minf(u.maxhp,u.hp+n)
 # Predict an intercept at release. Once fired, the landing point is fixed.
 func shoot(u,v,dmg,e,speed,city=false):
@@ -293,7 +337,9 @@ func projectiles(dt):
    g.damage_city(s.cities[z.to],archer,z.dmg)
   elif not z.bomb:
    var v=g.by_id.get(z.to)
-   if v!=null and v.hp>0 and (g.enemy(z.f,v.f) or g.authorized(archer,v.f)) and v.p.distance_squared_to(z.aim)<=26*26:deal(archer,v,z.dmg,z.e)
+   if v!=null and v.hp>0 and (g.enemy(z.f,v.f) or g.authorized(archer,v.f)) and v.p.distance_squared_to(z.aim)<=26*26:
+    deal(archer,v,z.dmg,z.e)
+    if z.get("normal_hit",false) and z.id==hero.uid:g.progression.on_normal_hit()
   if z.bomb:
    for v in each(z.aim,32 if z.get("rocket",false) else 52,z.f):
     if not z.get("rocket",false) or v.kind!="den":deal(archer,v,z.dmg,5)
@@ -303,29 +349,40 @@ func siege(u,p,r,dmg):
  for c in s.cities:
   if c.f<8 and g.enemy(u.f,c.f) and p.distance_to(c.p)<r+12:
    g.damage_city(c,u,dmg)
-func swing(dir,r,dmg,e,arc):
+func swing(dir,r,dmg,e,arc,is_normal=false):
  var p=hero.p
  effect(p,r,e if e>=0 else 7,"斩",.21,dir)
  for v in each(p,r,s.who):
   if p.direction_to(v.p).dot(dir)>=arc or p.distance_to(v.p)<15:
    deal(hero,v,dmg,e)
+   if is_normal:g.progression.on_normal_hit()
  siege(hero,p+dir*r*.58,r*.47,dmg*.25)
 func normal(dir):
  var h=hero
+ var prog=g.progression
  if h.cd>0 or h.ice>s.t or h.stun>0:return
- h.cd=.38 if h.haste>s.t else .51
+ h.cd=(.38 if h.haste>s.t else .51)*prog.attack_interval_mult(h)
  h.attack_at=s.t
  g.chime(3)
  var e=-1
  if s.who==7:
   e=[4,5,6,2,3,0,1][h.cycle%7]
   h.cycle+=1
+ elif prog.burst_active():
+  # 天命共鸣：普攻附带主角当前国家元素
+  e=prog.burst_element()
+ # 命之座 C2：元素闪避后 3 秒内下一次普攻必附带本国元素并增伤 +35%
+ var c2=prog.has_constellation(2) and s.t<=float(h.get("c2_until",0.0))
+ if c2:
+  h.c2_until=-1.0
+  if e<0:e=prog.hero_nation_element()
  var damage=(53 if s.who==7 else 40)+s.relic*4+arm(h)+(26 if s.route==2 else 0)
+ if c2:damage*=1.35
  if s.who==2:damage*=g.crises.raiden_mult(h)
  if h.gear[0] in g.WINDS:damage+=6*int(s.get("wf_rank",0))
  if s.t<=float(h.get("aura_expire",0.0)):damage*=1.0+float(h.get("atk_aura",0.0))
  if h.gear[0]==12:
-  h.cd=.66 if h.haste>s.t else 1.0
+  h.cd=(.66 if h.haste>s.t else 1.0)*prog.attack_interval_mult(h)
   var best=null
   var score=INF
   for v in each(h.p,280,h.f):
@@ -335,36 +392,42 @@ func normal(dir):
    if offset<score:
     best=v
     score=offset
-  if best!=null:shoot(h,best,damage,e,520)
+  if best!=null:
+   shoot(h,best,damage,e,520)
+   if not s.shots.is_empty():s.shots.back().normal_hit=true
   else:
    var city=null
    for c in s.cities:
     if c.f<8 and g.enemy(h.f,c.f) and h.p.distance_to(c.p)<280 and h.p.direction_to(c.p).dot(dir)>.91:
      city=c
      break
-   if city!=null:shoot(h,city,damage*.25,e,520,true)
-   else:s.shots.append({id=h.uid,f=h.f,to=-1,city=false,p=h.p,origin=h.p,aim=h.p+dir*280,dmg=damage,e=e,bomb=false,age=0.0,travel=.54,height=50})
+   if city!=null:
+    shoot(h,city,damage*.25,e,520,true)
+    if not s.shots.is_empty():s.shots.back().normal_hit=true
+   else:s.shots.append({id=h.uid,f=h.f,to=-1,city=false,p=h.p,origin=h.p,aim=h.p+dir*280,dmg=damage,e=e,bomb=false,age=0.0,travel=.54,height=50,normal_hit=true})
   return
- swing(dir,108 if s.who==7 else 88,damage,e,.22)
+ swing(dir,(108 if s.who==7 else 88)*prog.atk_range_mult(),damage,e,.22,true)
 func arm(u):return 28 if u.gear[0] in [11,12] else (23 if u.gear[0]==4 else (13 if u.gear[0]==0 else 0))
 
 func cast_e(dir):
  var h=hero
  var f=s.who
+ var prog=g.progression
  if h.ec>s.t or h.ice>s.t:return false
- h.ec=s.t+E_CD[f]
+ h.ec=s.t+E_CD[f]*prog.skill_cd_mult()
  h.attack_at=s.t
+ var e3=prog.e_mult()
  var p=h.p
  effect(p,130,f)
  match f:
   0:
    for v in each(p,205,f,true):v.haste=s.t+10
   1:
-   for v in each(p,178,f,true):ward(v,100,10)
-   for v in each(p,99,f):deal(h,v,47,1)
-  2:field(h,p,151,"storm",8,.65,18.0*g.crises.raiden_mult(h),2)
+   for v in each(p,178,f,true):ward(v,100*e3,10)
+   for v in each(p,99,f):deal(h,v,47*e3,1)
+  2:field(h,p,151,"storm",8,.65,18.0*g.crises.raiden_mult(h)*e3,2)
   3:
-   swing(dir,190,68,3,.44)
+   swing(dir,190,68*e3,3,.44)
    for c in s.cities:
     for j in c.plots.size():
      if c.plots[j]!=0:continue
@@ -379,29 +442,33 @@ func cast_e(dir):
     var pet=g.spawn(f,p+Vector2.from_angle(j*TAU/3)*40,"spirit",j)
     pet.life=s.t+24
     pet.vision=true
-   heal(h,74)
+   heal(h,74*e3)
   5:
    for v in each(p,220,f,true):v.blessing=s.t+30
-  6:field(h,p,245,"crown",15,.75,27,6)
+  6:field(h,p,245,"crown",15,.75,27*e3,6)
   7:
    var dash=(p+dir*205).clamp(Vector2(6,6),g.SIZE-Vector2(6,6))
    if g.roads.clear(h.p,dash):h.p=dash
    h.dest=h.p
    g.rebuild_scan()
-   ward(h,105,5)
+   ward(h,105*e3,5)
    effect(h.p,148,4)
-   for v in each(h.p,148,f):deal(h,v,86,4)
+   for v in each(h.p,148,f):deal(h,v,86*e3,4)
+ # 命之座 C4：释放 E 技能时自身获得 90 点护盾（8 秒）。
+ if prog.has_constellation(4):ward(h,90.0,8.0)
  return true
 func cast_q(p):
  var h=hero
  var f=s.who
+ var prog=g.progression
  if h.qc>s.t or h.ice>s.t:return false
+ var q5=prog.q_mult()
  if h.active>s.t:
   if f==2:
    if h.skill>0:return false
    h.skill=.27
    h.attack_at=s.t
-   swing(h.p.direction_to(p),134,68*(1.0+g.crises.handou_bonus())*g.crises.raiden_mult(h),2,-.08)
+   swing(h.p.direction_to(p),134,68*(1.0+g.crises.handou_bonus())*g.crises.raiden_mult(h)*q5,2,-.08)
    g.shake(3.0)
   elif f==5:
    if h.active>s.t+14.64:return false
@@ -409,17 +476,17 @@ func cast_q(p):
    h.p=h.return_to
    h.dest=h.p
    h.active=0
-   h.qc=s.t+Q_CD[f]
+   h.qc=s.t+Q_CD[f]*prog.skill_cd_mult()
   return true
  if RANGE[f]>0 and p.distance_to(h.p)>RANGE[f]:return false
  if f==5 and not g.roads.clear(h.p,p):return false
- h.qc=s.t+Q_CD[f]
+ h.qc=s.t+Q_CD[f]*prog.skill_cd_mult()
  h.attack_at=s.t
  g.shake(4.0)
  var r=RADIUS[f]
  match f:
-  0:field(h,p,r,"wind",9,.5,15,0)
-  1:field(h,p,r,"meteor",.85,.85,205,1)
+  0:field(h,p,r,"wind",9,.5,15*q5,0)
+  1:field(h,p,r,"meteor",.85,.85,205*q5,1)
   2:
    h.active=s.t+10
    h.qc=0
@@ -437,16 +504,16 @@ func cast_q(p):
    h.invul=s.t+3
    h.qc=0
    h.dest=p
-   field(h,p,r,"leap",.36,.36,185,5)
+   field(h,p,r,"leap",.36,.36,185*q5,5)
   6:
    var travel=maxf(.32,h.p.distance_to(p)/690)
-   field(h,p,r,"arrow",travel,travel,180,6)
-  7:field(h,p,r,"nova",.47,.47,195,2)
+   field(h,p,r,"arrow",travel,travel,180*q5,6)
+  7:field(h,p,r,"nova",.47,.47,195*q5,2,q5)
  return true
 
 func step(dt):
  if hero.active>0 and hero.active<=s.t:
-  hero.qc=hero.active+Q_CD[s.who]
+  hero.qc=hero.active+Q_CD[s.who]*g.progression.skill_cd_mult()
   hero.active=0
  dots()
  areas()
@@ -466,7 +533,7 @@ func second():
      if u.aura_end<=s.t or u.mark<0 or u.mark==4:
       u.mark=4
       u.aura_end=s.t+4.0
-  if u.regen>s.t:heal(u,15)
+  if u.regen>s.t:heal(u,15.0*(1.3 if g.progression.has_constellation(5) and u.f==s.who else 1.0))
   if s.who==0 and g.friend(u.f,0) and u.p.distance_squared_to(hero.p)<190*190:heal(u,5)
   if u.has("species"):continue
   if u.kind=="beast" and u.base>0:
@@ -785,7 +852,9 @@ func fight(u,dt):
  if u.cd>0:return
  u.attack_at=s.t
  u.cd=([.88,1.0][u.job] if army else (2.1 if den else 1.16))*(.66 if u.haste>s.t else 1.0)
- if army and u.get("elite",false) and u.f==2:u.cd*=0.82
+ if army:
+  u.cd*=g.progression.attack_interval_mult(u)
+  if u.get("elite",false) and u.f==2:u.cd*=0.82
  var dmg=([25,30][u.job] if army else (13 if pet else (6 if den else (13 if u.kind=="beast" else (52 if lord and u.job==4 else (32 if lord else 21))))))
  if lord:dmg*=maxf(0.5,1.0-0.10*mini(3,int(s.get("seals",0))))
  if beast:
@@ -806,6 +875,8 @@ func fight(u,dt):
   if u.kind=="beast" or (army and u.vision):e=u.element
   if army and u.job==1 and u.gear[3] in [6,7,8,9]:e=[5,4,6,2][u.gear[3]-6]
   if lord:e=[6,2,3,5,1][u.job]
+  # 天命共鸣：260px 内友军普攻附带主角当前国家元素
+  if e<0 and army and g.progression.in_aura(u):e=g.progression.burst_element()
   if radius>=70:shoot(u,v,dmg,e,340 if beast else 460)
   else:
    effect(u.p,31,u.f,"斩",.20,u.p.direction_to(v.p))
@@ -821,15 +892,18 @@ func army_damage(u):
  var dmg=[25,30][u.job]
  dmg=(dmg+arm(u)+u.get("training_atk",0))*(1+.06*(u.get("level",1)-1))
  if u.gear[0] in g.WINDS:dmg+=6*int(s.get("wf_rank",0))
- if g.court.active(u.f,1,2):dmg*=1.2
  if u.vision:dmg*=1.25
  if u.food<=0:dmg*=.5
  if s.who==2 and u.f==2 and u.p.distance_squared_to(hero.p)<195*195:dmg*=1.3
- dmg*=1+s.n[u.f].tech[2]*.14+(.22 if u.f==5 else 0)
+ # 精钢锻造（mil_1）攻击 +12%；破阵军械（mil_3）伤害再 +18%。
+ dmg*=g.tech_tree.atk_mult(u.f)*g.tech_tree.damage_mult(u.f)*(1.22 if u.f==5 else 1.0)
  if g.terrain(u.p)==4:dmg*=.72
  if u.get("elite",false) and u.f==5 and u.hp<u.maxhp*0.5:dmg*=1.3
  if s.t<=float(u.get("aura_expire",0.0)):dmg*=1.0+float(u.get("atk_aura",0.0))
  if u.get("ancient",false):dmg*=1.2
+ # v1.0-rc2：编队共鸣 · 双火（攻击 +20%）/ 命之座 C6（主角 240px 内全军攻击 +12%）
+ if g.progression.res_has(5) and g.progression.in_team(u):dmg*=1.2
+ dmg*=g.progression.lightning_aura_bonus(u)
  return dmg
 
 
@@ -838,21 +912,51 @@ func chain_feedback():
  if s.t<chain_cd:return
  chain_cd=s.t+1.0
  var h=hero
- h.stamina=minf(100.0,h.stamina+8.0)
- h.ec=maxf(s.t,h.ec-0.4)
- h.qc=maxf(s.t,h.qc-0.4)
+ var prog=g.progression
+ var electro=prog.res_has(2)
+ var cut=0.4+(0.3 if electro else 0.0)
+ # 战意充能：元素反应 +12（双雷 +6），并缩减 E/Q 冷却（双雷额外再减 0.3 秒）
+ prog.add_fury(12.0+(6.0 if electro else 0.0),"元素反应")
+ h.ec=maxf(s.t,h.ec-cut)
+ h.qc=maxf(s.t,h.qc-cut)
  for w in s.units:
   if w.uid==h.uid or w.hp<=0 or w.f!=s.who or w.kind not in ["army","officer"]:continue
   if w.p.distance_to(h.p)>220.0:continue
-  w.stamina=minf(100.0,float(w.get("stamina",100.0))+8.0)
-  w.ec=maxf(s.t,float(w.get("ec",0.0))-0.4)
-  w.qc=maxf(s.t,float(w.get("qc",0.0))-0.4)
+  w.stamina=100.0
+  w.ec=maxf(s.t,float(w.get("ec",0.0))-cut)
+  w.qc=maxf(s.t,float(w.get("qc",0.0))-cut)
+
+func cast_burst():
+ var h=hero
+ var prog=g.progression
+ if h.hp<=0:return false
+ if prog.burst_active():
+  g.hint("天命共鸣仍在持续")
+  return false
+ if h.ice>s.t or h.stun>0:return false
+ if prog.fury()<99.999:
+  g.hint("元素战意未满（%d / 100）"%int(prog.fury()))
+  return false
+ h.fury=0.0
+ prog.start_burst()
+ var e=prog.burst_element()
+ h.attack_at=s.t
+ g.shake(3.0)
+ effect(h.p,180.0,e,"爆",.55)
+ # 范围元素冲击波
+ for v in each(h.p,180.0,s.who):
+  deal(h,v,70.0+mastery(h)*0.8,e)
+ for w in each(h.p,prog.burst_radius(),s.who,true):
+  if w.kind in ["hero","army","officer"]:effect(w.p,30,e,"波",.4)
+ g.note("【天命共鸣 · 全军总攻】8 秒内主角与 260px 友军攻速 +25%%、移速 +15%%，普攻附带%s元素"%g.ELE[e],true,true,h.p)
+ g.hint("天命共鸣 · 全军总攻！")
+ return true
 
 func dash(dir):
  var h=hero
  if h.hp<=0:return false
  if s.t<float(h.get("dash_cd",0.0)):return false
- if h.stamina<25.0:return false
+ # v1.0-rc2：无限体力 —— 闪避不再检查或消耗体力（冷却 1.3 秒，无敌帧 0.35 秒）。
  if dir.length_squared()<0.01:dir=Vector2.RIGHT
  dir=dir.normalized()
  var from=h.p
@@ -860,10 +964,13 @@ func dash(dir):
  if g.roads.clear(h.p,to):h.p=to
  h.dest=h.p
  h.walk=false
- h.stamina=maxf(0.0,h.stamina-25.0)
- h.dash_cd=s.t+1.8
+ h.stamina=100.0
+ h.dash_cd=s.t+1.3
+ h.dash_at=s.t
  h.invul=s.t+0.35
  h.kick=Vector2.ZERO
+ # 命之座 C2：闪避后 3 秒内下次普攻元素附魔并增伤
+ if g.progression.has_constellation(2):h.c2_until=s.t+3.0
  effect(from,24,s.who,"波",.28)
  effect(h.p,30,s.who,"斩",.25,h.p-dir*26.0)
  label(h.p,"闪避",0)

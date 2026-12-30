@@ -143,7 +143,8 @@ func visible_unit(u):
  for d in OFFSETS:
   if not observers.has(key+d):continue
   for z in observers[key+d]:
-   if z.p.distance_squared_to(u.p)<26000:return true
+   var vr=260.0*progression.wonder_vision_mult()
+   if z.p.distance_squared_to(u.p)<vr*vr:return true
  return false
 
 func site_name(z):
@@ -157,6 +158,30 @@ func site_name(z):
 func smooth(u):
  if paused or tab>=0 or s.offer or s.won!="" or u.last_p.distance_squared_to(u.p)>800:return u.p
  return u.last_p.lerp(u.p,clampf((s.t-u.moved_at+rem)/u.motion_dt,0,1))
+
+# v1.0-rc2：大世界地脉之花（藏金 / 启示）——发光元素花瓣旋涡
+func ley_art(kind, p, k, state, left, active):
+ var col=Color("ffd36b") if int(kind)==0 else Color("7fd8ff")
+ var col2=Color("fff3c4") if int(kind)==0 else Color("d8f4ff")
+ var pulse=0.5+0.5*sin(time*2.6)
+ draw_set_transform(p,0,Vector2(1,.55))
+ draw_circle(Vector2.ZERO,(30.0+4.0*pulse)*k,Color(col.r,col.g,col.b,0.16+0.06*pulse))
+ draw_arc(Vector2.ZERO,(32.0+5.0*pulse)*k,0,TAU,36,Color(col.r,col.g,col.b,0.55),2.0,true)
+ draw_set_transform(Vector2.ZERO)
+ for i in 6:
+  var ang=time*0.9+i*TAU/6.0
+  var r=(10.0+3.0*sin(time*2.0+i))*k
+  var pp=p+Vector2(cos(ang)*r,sin(ang)*r*0.55-16.0*k+sin(time*2.4+i)*2.0*k)
+  draw_set_transform(pp,ang,Vector2(1.0,0.55))
+  draw_circle(Vector2.ZERO,5.2*k,Color(col.r,col.g,col.b,0.72))
+  draw_circle(Vector2.ZERO,2.6*k,Color(col2.r,col2.g,col2.b,0.9))
+  draw_set_transform(Vector2.ZERO)
+ draw_line(p+Vector2(0,2*k),p-Vector2(0,14*k),Color(col.r,col.g,col.b,0.8),2.2*k)
+ draw_circle(p-Vector2(0,15*k),5.0*k,col2)
+ draw_circle(p-Vector2(0,15*k),2.4*k,Color("fff8e8"))
+ if active:
+  var frac=clampf(left/30.0,0.0,1.0)
+  draw_arc(p-Vector2(0,6*k),26.0*k,-PI/2.0,-PI/2.0+TAU*frac,36,Color("ff9a6b"),3.0*k,true)
 
 func map_draw():
  selected_ids.clear()
@@ -246,6 +271,25 @@ func map_draw():
   else:actor_icon({"box":1,"nail":2}[z.kind],4,p,k)
   if mouse.distance_to(p-Vector2(0,10))<32:mouse_tip=site_name(z)+" · 右键前往"
   if z.kind=="nail" and zoom>1:tag(site_name(z),p+Vector2(0,19),RED if s.era==4 else PAPER)
+ # v1.0-rc2：大世界地脉之花（4 朵常驻：2 藏金 / 2 启示）
+ for li in s.get("ley",[]).size():
+  var lz=s.ley[li]
+  if typeof(lz)!=TYPE_DICTIONARY:continue
+  var lstate=str(lz.get("state","idle"))
+  if lstate=="cleared":continue
+  var lp=point(lz.p)
+  if not Rect2(-80,-30,1440,810).has_point(lp):continue
+  var lk=clampf(zoom,.62,2.4)
+  var remain=maxf(0.0,float(lz.get("deadline",0.0))-s.t)
+  ley_art(int(lz.get("kind",0)),lp,lk,lstate,remain,lstate=="active")
+  if lstate=="active":
+   tag("%s · %d 秒"%[progression.ley_name(lz.kind),ceili(remain)],lp-Vector2(0,48*lk),GOLD,13)
+   if mouse.distance_to(lp-Vector2(0,16*lk))<34*lk:mouse_tip="%s · 清剿剩余荒野守卫（%d 秒）"%[progression.ley_name(lz.kind),ceili(remain)]
+  else:
+   if zoom>=.5 or mouse.distance_to(lp-Vector2(0,16*lk))<30*lk:
+    tag(progression.ley_name(lz.kind),lp-Vector2(0,48*lk),Color("ffd36b") if int(lz.kind)==0 else Color("8fe2ff"),13)
+   if mouse.distance_to(lp-Vector2(0,16*lk))<34*lk:
+    mouse_tip="%s · 靠近按 F 激活，30 秒内清剿守卫可获奖励"%progression.ley_name(lz.kind)
  for index in range(1,s.units.size()+1):
   var u=s.units[index%s.units.size()]
   if u.hp<=0:continue
@@ -282,6 +326,13 @@ func map_draw():
   draw_circle(Vector2.ZERO,k*(12.0 if hero or u.kind=="boss" else 10.0),Color("0d232578"))
   if hero or u.uid==selected or selected_ids.has(u.uid):ring(Vector2.ZERO,k*13,JADE if selected_ids.has(u.uid) else GOLD)
   draw_set_transform(Vector2.ZERO)
+  # 天命共鸣 · 全军总攻：主角与 260px 内友军脚下的金色共鸣光环
+  if progression.burst_active() and (hero or (u.kind in ["army","officer"] and u.f<8 and friend(u.f,s.who))) and (u.uid==player.uid or u.p.distance_to(player.p)<=progression.burst_radius()):
+   draw_set_transform(p,0,Vector2(1,.42))
+   var bcol=Color(1.0,0.86,0.45,0.52+0.24*sin(time*6.0+u.uid))
+   draw_arc(Vector2.ZERO,k*22.0,0,TAU,36,bcol,2.2,true)
+   draw_arc(Vector2.ZERO,k*29.0,0,TAU,36,Color(1.0,0.72,0.3,0.26),1.4,true)
+   draw_set_transform(Vector2.ZERO)
   if u.has("species"):
    if u.walk and not paused:p.y-=absf(sin(time*10+u.uid))*4
    frontier_unit(u,p,k)

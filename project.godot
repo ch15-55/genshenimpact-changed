@@ -1,7 +1,7 @@
 config_version=5
 [application]
 config/name="提瓦特 · 终焉纪元 / 荒野寻踪"
-config/version="0.9.1"
+config/version="1.0-rc2"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="EpochDemo"
 run/main_scene="res://main.tscn"

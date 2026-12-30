@@ -60,6 +60,10 @@ func ensure():
  if not s.has("endless_final"):s.endless_final=false
  if not s.has("endless_cleared"):s.endless_cleared=false
 
+# 纳塔古名巡礼周期：默认 10 日；圣火燃素祭坛建成后缩短至 6 日。
+func _ancient_cycle():
+ return (6.0 if g.progression.wonder_active(5) else 10.0)*DAY
+
 func _c(i):
  var s=g.s
  if not s.has("crises") or typeof(s.crises)!=TYPE_DICTIONARY:s.crises={}
@@ -179,7 +183,7 @@ func _plan_daily():
  var s=g.s
  if int(s.era)>=1 and int(s.era)<=3 and s.crisis_plan.is_empty():
   s.crisis_plan={0:s.t+1.0*DAY,1:s.t+3.0*DAY,2:s.t+5.0*DAY,3:s.t+6.0*DAY,5:s.t+8.0*DAY}
-  _c(5).next_names=s.t+10.0*DAY
+  _c(5).next_names=s.t+_ancient_cycle()
  if int(s.era)>=2 and not s.crisis_plan.has(4):s.crisis_plan[4]=s.t+1.0*DAY
  if int(s.era)>=4:return
  for i in [0,1,2,3,4,5]:
@@ -241,6 +245,7 @@ func resolve(i, final_state=2, reason="", by=-1):
     g.note("枫丹危机化解 · 倾国治水：水神神座与水神之心得以保全",true,true,s.cities[4].p)
    if by==s.who and s.who!=4:g.change_bond(4,s.who,20)
  sync_pressure()
+ if by==s.who and i in [0,1,2,3,4]:g.progression.add_starlight(60.0,"化解"+COUNTRIES[i]+"危机")
  _rescue_reward(i,by,reason)
 
 func fail(i, reason=""):
@@ -602,9 +607,9 @@ func _trigger_natlan(c):
 func _daily_natlan(c):
  var s=g.s
  if int(s.era)>=4:return
- if float(c.get("next_names",0.0))<=0.0:c.next_names=s.t+10.0*DAY
+ if float(c.get("next_names",0.0))<=0.0:c.next_names=s.t+_ancient_cycle()
  if s.t>=float(c.next_names):
-  c.next_names=s.t+10.0*DAY
+  c.next_names=s.t+_ancient_cycle()
   _grant_ancient()
  match int(c.state):
   0:
@@ -649,10 +654,12 @@ func _natlan_repelled():
    if i!=s.who and i<7 and not g.homes(i).is_empty():g.change_bond(i,s.who,10)
   s.crystals+=6
   g.note("「无人独自战斗」！七国驰援击退纳塔深渊潮：七国好感 +10，元素结晶奖励翻倍",true,true,s.cities[5].p)
+  g.progression.add_starlight(40.0,"驰援纳塔击退深渊潮")
   if s.who==7:add_memory("驰援纳塔击退深渊潮")
  elif bool(c.get("helped",false)) and s.who==5:
   for ci in g.homes(5):ci.mood=minf(100.0,ci.mood+10.0)
   s.crystals+=6
+  g.progression.add_starlight(40.0,"击退纳塔深渊潮")
   g.note("纳塔击退深渊大潮（第 %d 波）· 全国满意度 +10，元素结晶 +6"%int(c.wave),true,true,s.cities[5].p)
  else:
   g.note("纳塔独自击退了第 %d 波深渊潮（尚无外援）"%int(c.wave),false,true,s.cities[5].p)
@@ -961,6 +968,8 @@ func _complete(slot):
  s.crystals+=cr
  if nat>=0 and nat<7 and nat!=s.who:g.change_bond(nat,s.who,8)
  s.bounty_done=int(s.get("bounty_done",0))+1
+ g.progression.add_starlight(30.0,"冒险悬赏")
+ g.progression.try_relic_drop(0.25,"悬赏完成")
  g.note("悬赏完成 · %s（+%d 金 · %d 结晶%s）"%[str(slot.get("title","")),gold,cr,(" · "+g.NAMES[nat]+"好感 +8") if nat>=0 and nat<7 and nat!=s.who else ""],true,true,bounty_pos(slot))
  g.hint("冒险悬赏完成：+%d 金 · +%d 结晶"%[gold,cr])
 
