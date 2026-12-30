@@ -1,0 +1,19 @@
+config_version=5
+[application]
+config/name="提瓦特 · 终焉纪元 / 荒野寻踪"
+config/version="0.9.1"
+config/use_custom_user_dir=true
+config/custom_user_dir_name="EpochDemo"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "GL Compatibility")
+config/icon="res://art/crest.png"
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/canvas_textures/default_texture_filter=0
+environment/defaults/default_clear_color=Color(0.04,0.1,0.16,1)
+

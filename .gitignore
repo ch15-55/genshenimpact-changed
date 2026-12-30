@@ -1,0 +1,20 @@
+# Godot 4 auto-generated cache & local imports
+.godot/
+.import/
+
+# Local export / build outputs
+*.exe
+*.pck
+*.zip
+
+# Local runtime saves, settings, logs
+*.save
+*.log
+settings.cfg
+codex.cfg
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp

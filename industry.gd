@@ -1,0 +1,152 @@
+extends RefCounted
+const MODES=["均衡","农业","工业","军事","商业"]
+const DESC=["各项按基础效率运作","粮食 +25%  人口增长 +20%  木矿 −15%","木矿 +25%  生产力 +15%  粮食 −20%","训练速度 +25%  城防恢复 +30%  民用施工 −20%","市场 +30%  商路 +20%  木矿 −15%"]
+const TYPES=[0,1,2,5,7]
+var g
+func bind(game):
+ g=game
+ for c in g.s.cities:
+  prepare(c)
+  var ordinals=c.build.duplicate()
+  for w in c.works:
+   if w.kind<10:ordinals[w.kind]+=1
+   if w.has("total"):continue
+   var old=60.0*w.cost if w.cost>0 else 13.0/(1+c.build[5]*.25)/(1.7 if g.s.n[c.f].policy in [2,6] else 1.0)
+   w.total=price(w.kind,ordinals[w.kind] if w.kind<10 else 1)
+   w.time=w.total*clampf(w.time/old,0,1)
+   w.cost=int(w.kind<10)
+func prepare(c):
+ c.merge({focus=0,change_at=0.0,shifts=[],labor=0.0})
+func limit(c):return 4+floori(c.pop/10.0)+(3 if c.idx<7 else 0)
+func used(c):
+ var n=0
+ for k in TYPES:n+=c.build[k]+g.pending(c,k)
+ return n
+func title(c):
+ var b=c.build
+ if b[5]>=3 and b[4]>=3:return "军事要塞"
+ if b[0]>=3 and c.focus==1:return "农业重镇"
+ if b[1]+b[2]>=4 and c.focus==2:return "工业重镇"
+ if b[5]>=3 and c.focus==3:return "军事重镇"
+ if c.focus==4 and g.s.units.any(func(u):return u.kind=="cart" and u.get("base",-1)==c.idx and u.get("partner",c.f)!=c.f and u.target>=0 and u.hp>0):return "商贸中心"
+ if b[7]>=3:return "科研中心"
+ return "大都会" if c.pop>=100 else ""
+func choose(c,k):
+ if k==c.focus or g.s.t<c.change_at:return false
+ c.focus=k
+ c.change_at=g.s.t+10*g.DAY
+ return true
+func harvest(c):return [1,1,1.10,1.25][mini(3,c.build[0])]*[1,1.25,.80,1,1][c.focus]
+func growth(c):return (1.15 if c.build[0]>=3 else 1.0)*(1.20 if c.focus==1 else 1.0)
+func output(c):return (1.0+.1*maxi(0,c.build[1]+c.build[2]-2))*[1,.85,1.25,1,.85][c.focus]
+func train(c,u):
+ var b=c.build[5]
+ if b>=2:u.morale+=5
+ u.training_atk=u.get("training_atk",0)+(5 if b>=4 else (3 if b>=3 else 0))
+ if b>=5:
+  u.maxhp+=20
+  u.hp+=20
+func mood(c):
+ return 1.15 if c.mood>=90 else (1.0 if c.mood>=70 else (.9 if c.mood>=50 else (.75 if c.mood>=30 else (.5 if c.mood>=10 else .25))))
+func labor(c,staff=null):
+ var totals=[0,0,0]
+ var result=0.0
+ for i in c.plots.size():
+  var k=c.plots[i]
+  if k not in [1,2]:continue
+  var count=staff.get(i,0) if staff!=null else float(c.workers[k])/maxi(1,c.build[k])
+  result+=[5,3,2][mini(2,totals[k])]*g.towns.factor(k,c.land[i])*minf(1,count*.25)
+  totals[k]+=1
+ return result
+func sample(c,staff):
+ var n=labor(c,staff)
+ c.shifts.append(n)
+ c.labor+=n
+ if c.shifts.size()>30:c.labor-=c.shifts.pop_front()
+func average(c):return c.labor/c.shifts.size() if not c.shifts.is_empty() else labor(c)
+func power(c):
+ if c.f>=8 or c.pop<=0:return 0.0
+ var n=c.build[1]+c.build[2]
+ return (15+.25*mini(c.pop,40)+average(c))*mood(c)*(1.15 if c.focus==2 else 1.0)*(1.15 if n>=6 else (1.1 if n==5 else 1.0))
+func price(k,n):
+ if k>=10:return 20.0 if k==10 else 25.0
+ if k<3:return float([45,60,75][k]*n)
+ if k==4:return 120.0+60*(n-1)
+ return {3:60.0,5:90.0,7:150.0}[k]*(1+.2*(n-1))
+func rate(c,k):
+ var f=c.f
+ if f>=8:return 0.0
+ var a=g.s.n[f]
+ var p=power(c)/g.DAY
+ var bonus=.65 if g.alive(0) else 1.0
+ if g.s.who==2 and f==2 and k in [5,10,11]:bonus*=1.5
+ if k>=10:
+  bonus*=[0,1,1.2,1.35,1.45,1.5][c.build[5]]*(1.25 if c.focus==3 else 1.0)
+  if a.policy in [2,6]:bonus*=1.7
+  if g.court.active(f,1,1):bonus*=1.35
+  return minf(2.5,sqrt(p)*bonus*g.wild.impairment(c,5))
+ bonus*=(1.0+a.tech[1]*.25)*(1.4 if f==4 else 1.0)
+ if g.court.trait_at(c)=="craft":bonus*=1.0+0.15*g.court.trait_power(c)
+ if c.focus==3 and k not in [4,5]:bonus*=.8
+ return p*bonus
+func speed(c,w):
+ if w.hold:return 0.0
+ var v=rate(c,w.kind)
+ if w.cost==0:return v
+ var n=g.work_used(c)
+ if n<2:return v
+ if w.get("urgent",false):return v*.75
+ for j in c.works:
+  if not j.hold and j.get("urgent",false) and j.cost>0:return v*.25/(n-1)
+ return v/n
+func eta(c,w):
+ var v=speed(c,w)
+ return ceili(w.time/v) if v>0 else 0
+func adjust(c,i,action):
+ if i<0 or i>=c.works.size():return
+ var w=c.works[i]
+ match action:
+  "pause":w.paused=not w.get("paused",false)
+  "rush":
+   var flag=not w.get("urgent",false)
+   for t in c.works:
+    if t.cost==w.cost:t.urgent=false
+   w.paused=false
+   w.urgent=flag
+   if flag:
+    c.works.push_front(c.works.pop_at(i))
+  "cancel":
+   if w.cost==0 and c.pop>=c.cap:
+    g.hint("住房已满，无法安置退训居民")
+    return
+   var cost=g.expense(w.kind)
+   for j in 4:g.s.n[c.f].r[j]+=cost[j]*clampf(w.time/w.total,0,1)
+   if w.cost==0:
+    c.pop+=1
+    g.towns.sync_people(c)
+   c.works.remove_at(i)
+   if w.kind<10:
+    var replacement=null
+    for task in c.works:
+     if task.kind==w.kind and task.total>w.total and (replacement==null or task.total>replacement.total):replacement=task
+    if replacement!=null:
+     replacement.time=maxf(.001,w.total-(replacement.total-replacement.time))
+     replacement.total=w.total
+   g.reconcile(c.f)
+ g.sync_work(c)
+func demolish(c,k):
+ if k not in TYPES or c.build[k]<1 or g.pending(c,k)>0:return false
+ if k==5 and (g.slots_used(c)>g.beds(c)-5 or (c.build[k]==1 and (g.pending(c,10)+g.pending(c,11)>0))):return false
+ var site=c.plots.rfind(k)
+ if site<0:return false
+ for a in c.people:
+  if a.site==site:g.towns.clear_job(a)
+ if c.has("damage"):c.damage.erase(site)
+ c.plots[site]=-1
+ c.build[k]-=1
+ if k<3:c.workers[k]=mini(c.workers[k],c.build[k]*8)
+ c.shifts.clear()
+ c.labor=0.0
+ for j in [2,3]:g.s.n[c.f].r[j]+=.5*g.expense(k)[j]
+ g.reconcile(c.f)
+ return true
