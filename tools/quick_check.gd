@@ -36,10 +36,50 @@ func _run():
 	scene.s.story_offer={}
 	scene.queue_redraw()
 	await process_frame
+	# 里程碑 2：世界局势危机页 / 危机详情 / 危机抉择 / 备战总览 / 悬赏展开 / 遇袭胶囊
+	scene.tab=31
+	scene.world_page=1
+	scene.queue_redraw()
+	await process_frame
+	scene.world_page=2
+	for ci in 6:
+		scene.crisis_focus=ci
+		scene.queue_redraw()
+		await process_frame
+	scene.world_page=0
+	scene.tab=-1
+	for ci_ in [2,3,4]:
+		scene.s.crisis_offer={crisis=ci_}
+		scene.queue_redraw()
+		await process_frame
+	scene.s.crisis_offer={}
+	scene.s.prep_brief=true
+	scene.queue_redraw()
+	await process_frame
+	scene.s.prep_brief=false
+	scene.bounty_fold=true
+	scene.s.cities[0].attack_at=scene.s.t
+	scene.queue_redraw()
+	await process_frame
+	scene.bounty_fold=false
+	scene.s.cities[0].attack_at=-999.0
+	scene.queue_redraw()
+	await process_frame
 	scene.observing=true
 	scene.queue_redraw()
 	await process_frame
 	scene.observing=false
+	scene.screen="title"
+	scene.front_step=1
+	scene.modal_anim=1.0
+	scene.queue_redraw()
+	await process_frame
+	scene.front_step=0
+	scene.title_codex=true
+	scene.tab=30
+	scene.queue_redraw()
+	await process_frame
+	scene.title_codex=false
 	scene.screen="title"
 	scene.front_step=0
 	scene.queue_redraw()

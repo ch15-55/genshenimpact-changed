@@ -24,6 +24,9 @@ func revenue(c):
   if n>=k:market+=1
  var multiplier=1.3 if c.mood>=90 else (1.1 if c.mood>=70 else (1.0 if c.mood>=50 else (.7 if c.mood>=30 else (.4 if c.mood>=10 else 0.0))))
  var gross=[0,1,2,4,6,8,10,12,15][market]*multiplier*(1.30 if c.focus==4 else 1.0)
+ if g.crises.liyue_boom():
+  tax*=1.2
+  gross*=1.2
  return [tax,5 if g.seat(c.f)==c.p and n>0 else 0,gross]
 
 func worker(u):
@@ -326,6 +329,7 @@ func exchange(u):
    g.reconcile(i)
    if f==s.who:g.credit(i,1,8)
   elif f==s.who:g.note("交易未成交，商队携原物返程")
+  if f==s.who:g.crises.on_cart_arrived(u)
   u.back=true
   u.dest=s.cities[u.base].p if s.cities[u.base].f==f else g.seat(f)
   return

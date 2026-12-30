@@ -43,7 +43,7 @@ func _ready():
  amb.stream=sea
  amb.volume_db=-80
  add_child(amb)
- select(THEME)
+ if DisplayServer.get_name()!="headless":select(THEME)
 
 func enter_game(saved):
  candidate=-1
@@ -63,6 +63,10 @@ func snapshot():
  return result
 
 func select(i):
+ # 无头模式不启动音频播放，避免退出时残留 Ogg 播放对象与资源提示。
+ if DisplayServer.get_name()=="headless":
+  current=i
+  return
  if current==i:return
  current=i
  if i>=0 and not decks[i].playing:

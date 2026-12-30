@@ -40,6 +40,9 @@ func ensure():
  if not s.has("fatui_hostile_until"):s.fatui_hostile_until=0.0
  if not s.has("story_offer"):s.story_offer={}
  if not s.has("story_scan"):s.story_scan=0.0
+ if not s.has("difficulty"):s.difficulty=1
+ if not s.has("endless"):s.endless=false
+ if not s.has("shield_break_bonus"):s.shield_break_bonus=0.0
 
 # ============================ 深渊侵蚀度 ============================
 func abyss():
@@ -74,7 +77,9 @@ func abyss_delta():
  var cleared=abyss_cleared()
  var seals=mini(3,int(s.get("seals",0)))
  var relief=0.05*cleared+0.08*seals+0.03*dragon_count()
- return clampf(0.06*open+float(s.get("abyss_pressure",0.0))-relief,-0.6,1.2)
+ var d=0.06*open+float(s.get("abyss_pressure",0.0))-relief
+ if d>0.0:d*=g.crises.abyss_diff_mul()
+ return clampf(d,-0.6,1.2)
 
 func update_abyss_tier(announce=true):
  var s=g.s
@@ -234,12 +239,13 @@ func can_return_dragon(i):
  if holder(i)!=s.who:return false
  return int(s.get("papers",0))>=DRAGON_PAPERS
 
-func return_to_dragon(i):
- if not can_return_dragon(i):return false
+func return_to_dragon(i,force=false):
  var s=g.s
+ if not force and not can_return_dragon(i):return false
+ if dragon_returned(i):return false
  s.gnosis[i]=GNOSIS_LOST
  s.dragon[i]=true
- s.papers=maxi(0,int(s.papers)-30)
+ if not force:s.papers=maxi(0,int(s.papers)-30)
  add_abyss(-12.0,"归还古龙大权")
  nudge_awaken(-0.03,"归还古龙大权")
  g.note("归还古龙大权 · %s古龙印记 %d/7（终局对天理追加无视屏障的古龙真伤）"%[ELE_NAMES[i],dragon_count()],true,true)
@@ -263,7 +269,7 @@ func shield_reduction():
  if int(g.s.get("route",0))==2:return 0.5
  var a=count_alliance()
  if a>=7:return 0.0
- return clampf(0.5-0.07*float(a),0.0,0.5)
+ return clampf(0.5-0.07*float(a)-float(g.s.get("shield_break_bonus",0.0)),0.0,0.5)
 
 # 路线 B：己方直接掌握 2/4/6/7 枚神之心 → 愚人众反叛武装 1~4 档。
 func rebel_tier():

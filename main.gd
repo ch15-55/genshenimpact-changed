@@ -10,6 +10,7 @@ func load_settings():
   cfg_sfx=clampf(float(cf.get_value("audio","sfx",cfg_sfx)),0.0,1.0)
   cfg_fullscreen=bool(cf.get_value("video","fullscreen",cfg_fullscreen))
   cfg_res=int(cf.get_value("video","resolution",cfg_res))
+  cfg_shake=bool(cf.get_value("video","shake",cfg_shake))
  cfg_res=clampi(cfg_res,0,RESOLUTIONS.size()-1)
  apply_settings()
 
@@ -19,6 +20,7 @@ func save_settings():
  cf.set_value("audio","sfx",cfg_sfx)
  cf.set_value("video","fullscreen",cfg_fullscreen)
  cf.set_value("video","resolution",cfg_res)
+ cf.set_value("video","shake",cfg_shake)
  cf.save(SETTINGS_PATH)
 
 func apply_settings():
@@ -103,6 +105,15 @@ func enter():
  title_slots=false
  title_codex=false
  ending_show_history=false
+ world_page=0
+ crisis_focus=0
+ attack_move=false
+ a_down_at=-1.0
+ squad_digit_key=-1
+ squad_digit_at=-1.0
+ bounty_fold=false
+ shake_vec=Vector2.ZERO
+ shake_until=0.0
  watching=-1
  looking=false
  decor_bounds=Rect2()
@@ -221,7 +232,7 @@ func restore(path=""):
  f.close()
  var data=raw
  if typeof(raw)==TYPE_DICTIONARY and raw.has("payload"):data=raw.get("payload",{})
- if typeof(data)==TYPE_DICTIONARY and data.get("edition",0) in [82,83,84,90,91] and data.has("cities"):
+ if typeof(data)==TYPE_DICTIONARY and data.get("edition",0) in [82,83,84,90,91,92,93] and data.has("cities"):
   if not data.has("units") or data.units.is_empty():hint("存档数据不完整");return
   s=data
   s.edition=91
@@ -235,6 +246,8 @@ func launch_campaign():
  intro_age=-1.0
  hot.clear()
  start(id,LEN[length_id])
+ s.difficulty=clampi(diff_id,0,2)
+ s.endless=bool(endless_sel)
  enter()
 
 func slots_view():
@@ -347,6 +360,22 @@ func _draw():
   if show_for>0:toast_bar(flash,593)
   draw_details()
   return
+ if not s.get("crisis_offer",{}).is_empty():
+  hot.clear()
+  box(0,0,1280,720,Color(0.02,0.06,0.09,0.62))
+  crisis_offer_panel()
+  paper_mode=false
+  if show_for>0:toast_bar(flash,593)
+  draw_details()
+  return
+ if bool(s.get("prep_brief",false)):
+  hot.clear()
+  box(0,0,1280,720,Color(0.02,0.06,0.09,0.62))
+  prep_brief_panel()
+  paper_mode=false
+  if show_for>0:toast_bar(flash,593)
+  draw_details()
+  return
  if not s.dialogs.is_empty():
   hot.clear()
   lesson_box()
@@ -423,6 +452,9 @@ func focus(p):
 func open(j):
  aiming=false
  selecting=false
+ if j==31:
+  world_page=0
+  crisis_focus=0
  if j==2:detach()
  tab=-1 if tab==j else j
  order=-1
@@ -474,6 +506,17 @@ func command(key):
    story.resolve_story_offer(int(key.right(1)))
    hot.clear()
   return
+ if screen=="map" and not s.get("crisis_offer",{}).is_empty():
+  if key in ["co0","co1","co2"]:
+   var coi=int(s.crisis_offer.get("crisis",-1))
+   crises.resolve_choice(coi,int(key.right(1)))
+   hot.clear()
+  return
+ if screen=="map" and bool(s.get("prep_brief",false)):
+  if key in ["prep_go","close"]:
+   s.prep_brief=false
+   hot.clear()
+  return
  if screen=="map" and not s.decisions.is_empty():
   if key in ["take1","take2","take3"]:
    verdict(v)
@@ -497,6 +540,25 @@ func command(key):
  match key:
   "sound":
    sound=not sound
+   return
+  "shake":
+   cfg_shake=not cfg_shake
+   save_settings()
+   hint("镜头震动：" + ("开" if cfg_shake else "关"))
+   return
+  "endless_continue":
+   if bool(s.get("endless",false)) and s.won!="":
+    s.endless_cleared=true
+    s.won=""
+    s._end_noted=false
+    s.codex_recorded=true
+    if player.hp<=0:player.hp=player.maxhp*0.5
+    ending_show_history=false
+    screen="map"
+    front_step=0
+    tab=-1
+    paused=false
+    hot.clear()
    return
   "exit":shutdown();return
   "new_campaign":front_step=1;show_for=0;return
@@ -639,6 +701,8 @@ func command(key):
     return
   if key.begins_with("role"):id=v
   if key.begins_with("len"):length_id=v
+  if key.begins_with("diff"):diff_id=clampi(v,0,2)
+  if key=="endless":endless_sel=not endless_sel
   return
  var c=s.cities[city]
  if tab==8 and key.begins_with("hall_"):
@@ -647,7 +711,8 @@ func command(key):
  if key.begins_with("v:"):
   desk_action(key,c)
   return
- if (key in ["policies","envoys","cab2","doctrine"] or key.begins_with("path") or key.begins_with("policy")) and not capital_right():return
+ if (key=="policies" or key.begins_with("policy")) and not capital_right():return
+ if (key in ["cab2","doctrine"] or key.begins_with("path")) and homes(s.who).is_empty():return
  if key.begins_with("tech") and (tab!=0 or hall!=city or sub!=2 or c.f!=s.who):return
  if commerce_action(key,c):return
  if modes(key,c):return
@@ -932,6 +997,9 @@ func click_map():
 func _input(event):
  # 统一换算到画布本地坐标，避免缩放/高 DPI/全屏下点击与绘制错位。
  mouse=make_input_local(event).position if event is InputEventMouse else get_local_mouse_position()
+ # Shift+鼠标点击（选择/呼出命令）不应误触短按 Shift 闪避：只要期间按下任何鼠标键就取消本次闪避计时。
+ if event is InputEventMouseButton and event.pressed and shift_down_at>=0.0:
+  shift_down_at=-1.0
  if event is InputEventKey and event.pressed and not event.echo:
   if event.keycode==KEY_F11 or (event.keycode in [KEY_ENTER,KEY_KP_ENTER] and event.alt_pressed):
    toggle_fullscreen()
@@ -941,11 +1009,20 @@ func _input(event):
   if event.pressed:
    shift_down_at=time
   else:
-   if shift_down_at>=0.0 and time-shift_down_at<=0.18 and screen=="map" and tab<0 and not paused and not observing and not aiming and s.dialogs.is_empty() and not s.offer and s.won=="" and s.decisions.is_empty() and s.get("event","")=="":
+   if shift_down_at>=0.0 and time-shift_down_at<=0.18 and screen=="map" and tab<0 and not paused and not observing and not aiming and s.dialogs.is_empty() and not s.offer and s.won=="" and s.decisions.is_empty() and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.get("crisis_offer",{}).is_empty() and not bool(s.get("prep_brief",false)):
     var md=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W)))
     if md==Vector2.ZERO:md=player.p.direction_to(world(mouse))
     battle.dash(md)
    shift_down_at=-1.0
+  return
+ if event is InputEventKey and event.keycode==KEY_A and not event.echo:
+  if event.pressed:
+   a_down_at=time
+  else:
+   if a_down_at>=0.0 and time-a_down_at<=0.16 and screen=="map" and tab<0 and not paused and not observing and not aiming and s.dialogs.is_empty() and not s.offer and s.won=="" and s.decisions.is_empty() and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.get("crisis_offer",{}).is_empty() and not bool(s.get("prep_brief",false)) and not group_ids.is_empty():
+    attack_move=true
+    hint("攻击移动：左键选择目标地点，Esc 取消")
+   a_down_at=-1.0
   return
  if screen=="title":
   var hit=event is InputEventKey and event.pressed and not event.echo
@@ -1012,6 +1089,24 @@ func _input(event):
   elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
    for h in hot:
     if h[0].has_point(mouse) and str(h[1]).begins_with("so"):
+     command(h[1])
+     break
+  return
+ if screen=="map" and not s.get("crisis_offer",{}).is_empty():
+  if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_1,KEY_2,KEY_3]:
+   command("co"+str(event.keycode-KEY_1))
+  elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+   for h in hot:
+    if h[0].has_point(mouse) and str(h[1]).begins_with("co"):
+     command(h[1])
+     break
+  return
+ if screen=="map" and bool(s.get("prep_brief",false)):
+  if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER,KEY_SPACE,KEY_ESCAPE]:
+   command("prep_go")
+  elif event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+   for h in hot:
+    if h[0].has_point(mouse) and str(h[1]) in ["prep_go","close"]:
      command(h[1])
      break
   return
@@ -1125,12 +1220,16 @@ func _input(event):
    if event.button_index==MOUSE_BUTTON_RIGHT:aiming=false;return
   match event.button_index:
    MOUSE_BUTTON_LEFT:
-    if order>=0 or MINI.has_point(mouse):click_map()
+    if attack_move and not observing and mouse.y>62 and mouse.y<608:
+     attack_move=false
+     issue_attack_move(world(mouse))
+    elif order>=0 or MINI.has_point(mouse):click_map()
     elif mouse.y>62 and mouse.y<608:
      box_start=mouse
      selecting=true
    MOUSE_BUTTON_RIGHT:
-    if order>=0:order=-1
+    if attack_move:attack_move=false
+    elif order>=0:order=-1
     elif not group_ids.is_empty():arrange(world(mouse),event.shift_pressed)
     else:player.dest=entrance(world(mouse));last_hero=Vector2.ZERO
    MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN:
@@ -1148,13 +1247,25 @@ func _input(event):
  if event is InputEventKey and event.pressed and not event.echo:
   var k=event.keycode
   if k==KEY_ESCAPE:
-   if aiming:aiming=false
+   if attack_move:attack_move=false
+   elif aiming:aiming=false
    elif order>=0:order=-1
    elif tab>=0:tab=-1
    elif selecting or not group_ids.is_empty():detach()
    else:tab=5
   elif k in [KEY_L,KEY_H]:open(3 if k==KEY_L else 4)
-  elif k>=KEY_1 and k<=KEY_4:command("speed"+str(k-KEY_1))
+  elif k>=KEY_1 and k<=KEY_4:
+   if k<=KEY_3 and event.ctrl_pressed:command("squad_save"+str(k-KEY_1))
+   elif k<=KEY_3 and event.alt_pressed:command("squad_recall"+str(k-KEY_1))
+   else:
+    var dkey=int(k-KEY_1)
+    if dkey<3 and squad_digit_key==dkey and time-squad_digit_at<=0.35:
+     command("squad_recall"+str(dkey))
+     squad_digit_key=-1
+    else:
+     squad_digit_key=dkey
+     squad_digit_at=time
+    command("speed"+str(dkey))
   elif k==KEY_M:open(6)
   elif k==KEY_V and (tab<0 or tab==31):open(31)
   elif k==KEY_P:command("pause")
@@ -1172,6 +1283,7 @@ func _input(event):
 
 func _process(dt):
  time+=dt
+ update_shake()
  var ak="%d|%d|%d"%[tab,front_step if (screen=="title" and front_step==1) else -1,1 if screen=="map" else 0]
  if ak!=anim_key:
   anim_key=ak
@@ -1185,7 +1297,7 @@ func _process(dt):
  mouse=get_local_mouse_position()
  if screen=="map":
   if looking and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):looking=false
-  if not s.dialogs.is_empty() or ultimatum>=0 or not s.decisions.is_empty():
+  if not s.dialogs.is_empty() or ultimatum>=0 or not s.decisions.is_empty() or not s.get("crisis_offer",{}).is_empty() or bool(s.get("prep_brief",false)):
    queue_redraw()
    return
   if observing and tab<0 and not s.offer and s.won=="" and not looking and not drag and get_window().has_focus() and Rect2(0,0,1280,720).has_point(mouse):
@@ -1196,12 +1308,12 @@ func _process(dt):
   if (observing or placing) and tab<0 and not s.offer and s.won=="" and not looking:
    var pan=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).normalized()
    cam+=pan*dt*(1450 if Input.is_key_pressed(KEY_SHIFT) else 610)/zoom
-  if not placing and not paused and not s.offer and s.won=="" and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and tab in [-1,7]:
+  if not placing and not paused and not s.offer and s.won=="" and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.get("crisis_offer",{}).is_empty() and not bool(s.get("prep_brief",false)) and tab in [-1,7]:
    var dir=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).normalized() if tab<0 and not observing else Vector2.ZERO
    if dir==Vector2.ZERO and last_hero!=Vector2.ZERO:player.dest=player.p
    last_hero=dir
    rem+=minf(dt,.2)*PACE[pace]
-   while rem>=.05 and s.won=="" and not s.offer and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.decisions.is_empty() and s.dialogs.is_empty():
+   while rem>=.05 and s.won=="" and not s.offer and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.get("crisis_offer",{}).is_empty() and not bool(s.get("prep_brief",false)) and s.decisions.is_empty() and s.dialogs.is_empty():
     rem-=.05
     if not observing and tab<0 and Input.is_key_pressed(KEY_SPACE) and not aiming:battle.normal(player.p.direction_to(world(mouse)))
     tick(.05,dir,not observing and Input.is_key_pressed(KEY_SHIFT))
@@ -1210,7 +1322,7 @@ func _process(dt):
   battle.visuals=battle.visuals.filter(func(e):return s.t<e[4]+e[5])
   battle.reactions=battle.reactions.filter(func(e):return s.t<e[3]+1.35)
   battle.labels=battle.labels.filter(func(e):return s.t<e[3]+.82)
-  if tab==7 and (hall<0 or not hall_access(s.cities[hall]) or (chamber==2 and not capital_right())):tab=-1
+  if tab==7 and (hall<0 or not hall_access(s.cities[hall]) or (chamber==2 and homes(s.who).is_empty())):tab=-1
   if tab in [10,15] and not by_id.has(equip_id):tab=-1
   if remote_active and tab<0 and ultimatum<0 and not s.offer and s.decisions.is_empty() and s.dialogs.is_empty():end_remote()
   if screen=="map" and s.won=="" and s.t>0 and s.decisions.is_empty():
@@ -1340,9 +1452,9 @@ func deliberate(key,v):
    if h!=null:dossier=mini(dossier+1,int((h.history.size()-1)/2.0))
   "manage":
    if observing and district>=0 and s.cities[district].f==s.who:
-    city=district;hall=city;watching=city;tab=0;sub=0
-   elif district==hall:tab=0;sub=0
-   else:hint("请亲自前往该城市的市政府")
+    pick(["","hall",district])
+   elif district==hall:tab=8
+   else:hint("请亲自前往该城市的市政厅")
   "staff":
    var cur=court.stationed(district)
    enlisted=not court.heroes.is_empty()
@@ -1405,6 +1517,8 @@ func pick(a):
   "dragon":
    if story.return_to_dragon(idx.i):chime(1)
    else:hint("需要持有该国神之心、世界论文≥60，且古龙大权尚未归还")
+  "purify":
+   if crises.purify_mondstadt():chime(1)
  chime(2)
 
 func choices():
@@ -1629,7 +1743,65 @@ func watch_at(at):
  if i>=0 and known_city(s.cities[i]) and sight.known(world(at)):watching=i
 
 func modes(key,c):
+ if key.begins_with("newsgo"):
+  var j=int(key.substr(6))
+  var rid=int(s.get("news_id",0))-(news_offset+j)
+  var pd=s.get("feed_pos",{}).get(str(rid),null)
+  if typeof(pd)==TYPE_ARRAY and pd.size()>=2:focus(Vector2(pd[0],pd[1]));hint("已定位世界消息事发地点")
+  return true
+ if key.begins_with("cr_"):return _crisis_command(key)
+ if key.begins_with("squad_save"):
+  var si=int(key.right(1))
+  if not s.has("squads") or typeof(s.squads)!=TYPE_ARRAY or s.squads.size()!=3:s.squads=[[],[],[]]
+  s.squads[si]=group_ids.duplicate()
+  hint("编组 %d 已保存（%d 支）"%[si+1,s.squads[si].size()])
+  return true
+ if key.begins_with("squad_recall"):
+  var si=int(key.right(1))
+  var ids=[]
+  for uid in s.get("squads",[[],[],[]])[si]:
+   var u=by_id.get(uid)
+   if u!=null and u.hp>0 and u.f==s.who and u.kind=="army":ids.append(uid)
+  if ids.is_empty():hint("编组 %d 为空或部队已不在"%(si+1));return true
+  group_ids=ids
+  selected=ids[0]
+  hint("召回编组 %d（%d 支）"%[si+1,ids.size()])
+  return true
  match key:
+  "alarm":
+   var target=-1
+   var best=99.0
+   for ci in s.cities:
+    if ci.f==s.who and ci.hp>0 and s.t-float(ci.get("attack_at",-999.0))<=15.0:
+     var lf=15.0-(s.t-float(ci.attack_at))
+     if lf<best:best=lf;target=ci.idx
+   if target>=0:focus(s.cities[target].p);hint("已定位 "+CAPS[target]+" · 正在遇袭")
+   return true
+  "loom":
+   if crises.use_loom():chime(1)
+   else:hint("命运织机尚未就绪（需降临者、第 4 幕、4 枚记忆碎片且未使用）")
+   return true
+  "world_tab0":world_page=0;return true
+  "world_tab1":world_page=1;crisis_focus=0;return true
+  "bounty_fold":bounty_fold=not bounty_fold;return true
+  "bounty0","bounty1","bounty2":
+   var bi=int(key.right(1))
+   if typeof(s.get("bounties"))==TYPE_ARRAY and bi<s.bounties.size():
+    var slot=s.bounties[bi]
+    var pos=crises.bounty_pos(slot)
+    bounty_pin=pos
+    bounty_pin_until=s.t+20.0
+    focus(pos)
+    hint("已定位悬赏目标："+str(slot.get("desc","")))
+   return true
+  "endless_final":
+   if crises.start_final():hint("无尽模式 · 已迎接终局");tab=-1;hot.clear()
+   else:hint("当前无法迎接终局")
+   return true
+  "prep_go":
+   s.prep_brief=false
+   hot.clear()
+   return true
   "newsbackground":pass
   "jfold":journal_fold=not journal_fold;return true
   "mfold":minimap_fold=not minimap_fold;return true
@@ -1837,3 +2009,47 @@ func desk_action(key,c):
     "rush","pause","cancel":
      industry.adjust(c,j,parts[1])
      works_page=mini(works_page,maxi(0,floori((c.works.size()-1)/7.0)))
+
+func _crisis_command(key):
+ var tail=key.substr(3)
+ if tail=="back":world_page=1;crisis_focus=0;return true
+ if tail.begins_with("go"):
+  var gi=int(tail.substr(2))
+  focus(crises.crisis_pos(gi))
+  return true
+ if tail.begins_with("view"):
+  var vi=int(tail.substr(4))
+  crisis_focus=clampi(vi,0,5)
+  world_page=2
+  return true
+ if tail.begins_with("tp"):
+  var ti=int(tail.substr(2))
+  if anchor_on(s.cities[ti]):
+   if teleport_to_city(s.cities[ti]):tab=-1
+  else:hint("尚未解锁该国首都传送锚点（先到访或与其交好）")
+  return true
+ match tail:
+  "mond_purify":crises.purify_mondstadt()
+  "font_water":crises.fontaine_choose(0)
+  "font_dragon":crises.fontaine_choose(1)
+  "font_wait":
+   hint("已选择放任——胎海将在期限内淹没沿海城镇")
+   world_page=1
+  "sumeru_clean":crises.mediate_sumeru()
+  "inazuma_press":crises.press_inazuma()
+  "natlan_aid":crises.aid_natlan()
+  _:return false
+ return true
+
+func issue_attack_move(p):
+ var team=group_army()
+ if team.is_empty():
+  hint("先框选或点选己方部队（Ctrl+1/2/3 可保存编组）")
+  return
+ var target=command_target(p)
+ if target.city>=0 and target.type==2 and not enemy(s.who,s.cities[target.city].f):
+  ultimatum=target.city
+  tab=-1
+  hot.clear()
+  return
+ issue_target(team,{type=0,p=p,city=-1,uid=-1},false)

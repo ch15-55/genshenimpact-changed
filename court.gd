@@ -58,7 +58,7 @@ func arrivals():
  var p=pool[s.open_slots]
  s.open_slots+=1
  s.next_arrival=s.t+clampf(floorf(s.limit/72.0)*6,24,180)
- g.note("可招募 · "+p.name+"（"+p.trait_name+"）")
+ g.note("可招募 · "+p.name+"（"+p.trait_name+"）",true,true,g.seat(s.who))
 
 func hire(slot):
  if slot<0 or slot>=s.open_slots or officer(slot)!=null or s.route==2:return false

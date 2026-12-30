@@ -707,3 +707,33 @@ func chart_hit(c,at):
  var tag_rect=Rect2(cp.x-tw*.5,cp.y-33,tw,24)
  var show_tag=c.idx<7 or c.idx==FREE_CITY or cp.distance_to(at)<8
  return (show_tag and tag_rect.has_point(at)) or cp.distance_to(at)<16.0
+
+# ============================ 里程碑 2 / 精修：共享 UI 状态与镜头震动 ============================
+var diff_id=1              # 选角页难度：0 休闲 / 1 标准 / 2 终焉
+var endless_sel=false      # 选角页无尽模式开关
+var world_page=0           # 世界局势面板：0 神心/深渊，1 七国危机列表，2 危机详情
+var crisis_focus=0
+var bounty_fold=false      # 冒险悬赏折叠状态（false=仅标题栏）
+var bounty_pin=Vector2.ZERO
+var bounty_pin_until=0.0
+var a_down_at=-1.0         # 短按 A 触发攻击移动
+var attack_move=false
+var squad_digit_at=-1.0
+var squad_digit_key=-1
+var cfg_shake=true         # 镜头震动开关（持久化 settings.cfg）
+var shake_until=0.0
+var shake_power=0.0
+var shake_vec=Vector2.ZERO
+
+func shake(power=4.0):
+ if not cfg_shake:return
+ if time>=shake_until:shake_power=power
+ else:shake_power=maxf(shake_power,power)
+ shake_until=time+0.16
+
+func update_shake():
+ if not cfg_shake or time>=shake_until:
+  shake_vec=Vector2.ZERO
+  return
+ var amp=shake_power*clampf((shake_until-time)/0.16,0.0,1.0)
+ shake_vec=Vector2(randf_range(-amp,amp),randf_range(-amp,amp))

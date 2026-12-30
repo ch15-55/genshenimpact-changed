@@ -64,10 +64,10 @@ func quest_state():
  var diplo=int(s.get("diplo",0))
  var city_p=cs[0].p if not cs.is_empty() else s.cities[FREE_CITY].p
  var steps=[]
- steps.append({"title":"接管星渡城，建立国家" if s.who==7 else "进入己方城市，熟悉市政厅","detail":("前往星渡城，靠近市政厅按 F 和平接管（80 金 30 粮）" if s.who==7 else "你已统领三城，可先在市政府安排建设与科研"),"done":not cs.is_empty(),"target":city_p})
- steps.append({"title":"建造 2 座建筑","detail":"在市政府「城市建设」选择建筑，并在领土内选址（%d/2）"%mini(built,2),"done":built>=2,"target":city_p})
- steps.append({"title":"开启一项全国科研","detail":("在研 "+TECH[me.research]) if me.research>=0 else ("已完成科研" if has_res else "在市政府「科研与学者」选择一项技术"),"done":has_res,"target":city_p})
- steps.append({"title":"招募 1 名人才","detail":("已招募 %d 名，可在议政厅派任总督"%court.heroes.size()) if has_talent else "议政厅「人才列传」邀请一位人才（60 金）","done":has_talent,"target":city_p})
+ steps.append({"title":"接管星渡城，建立国家" if s.who==7 else "进入己方城市，熟悉市政厅","detail":("前往星渡城，靠近市政厅按 F 和平接管（80 金 30 粮）" if s.who==7 else "你已统领三城，可在左侧政务栏「建造 / 科研 / 人才」开始经营"),"done":not cs.is_empty(),"target":city_p})
+ steps.append({"title":"建造 2 座建筑","detail":"在左侧政务栏「建造」选城后安排建筑，并在领土内选址（%d/2）"%mini(built,2),"done":built>=2,"target":city_p})
+ steps.append({"title":"开启一项全国科研","detail":("在研 "+TECH[me.research]) if me.research>=0 else ("已完成科研" if has_res else "在左侧政务栏「科研」选择一项技术"),"done":has_res,"target":city_p})
+ steps.append({"title":"招募 1 名人才","detail":("已招募 %d 名，可在议政厅派任总督"%court.heroes.size()) if has_talent else "左侧「人才 → 人才列传」邀请一位人才（60 金）","done":has_talent,"target":city_p})
  var ruin_target=Vector2.ZERO
  if not s.expedition.is_empty():
   var near=null
@@ -77,7 +77,7 @@ func quest_state():
    if z.seen and not z.done:d*=.25
    if d<nd:nd=d;near=z
   ruin_target=near.p
- steps.append({"title":"发现古龙遗迹并派学者","detail":("成果 %d · 每 20 篇得 1 份证据"%s.results) if has_scholar else "亲自走近古龙遗迹，再在市政府花 200 金派学者","done":has_scholar,"target":ruin_target if ruin_target!=Vector2.ZERO else city_p})
+ steps.append({"title":"发现古龙遗迹并派学者","detail":("成果 %d · 每 20 篇得 1 份证据"%s.results) if has_scholar else "亲自走近古龙遗迹，再在左侧「科研」花 200 金派学者（无地者可在友邦市政厅资助）","done":has_scholar,"target":ruin_target if ruin_target!=Vector2.ZERO else city_p})
  var den_t=Vector2.ZERO
  var dd=INF
  for u in s.units:
@@ -256,6 +256,7 @@ func hud():
   button("journal","回看教程",32,149,104,27,false,false,13)
   button("guide","主线指引",144,149,120,27,false,false,13)
  tracker_panel()
+ bounty_panel()
  if minimap_fold:
   button("mfold","小地图 ▸",14,592,96,28,false,false,13)
  else:
@@ -283,8 +284,29 @@ func hud():
     inspect_number(Rect2(356,60,500,56),"执政光环与击杀优先级",["时间：科研与施工速度 −35%","空间：我方单位移速 −12%","生：天理军每秒回复 4 生命（优先击杀）","死：我方自然回复 −60%"])
     hot.append([Rect2(356,60,500,56),"newsbackground"])
   if tab<0 and not (s.era==4 and s.route!=2 and s.units.any(func(v):return v.kind=="boss")):
-   button("world","深渊 %d%% · 神心 %d/7"%[roundi(story.abyss()),story.count_alliance()],356,62,196,28,false,story.abyss_tier()>=2,13)
-   inspect_number(Rect2(356,62,196,28),"世界局势 · V",["深渊侵蚀度 %d%%（%s）" % [roundi(story.abyss()),story.abyss_tier_name()],"联盟神心 %d/7 · 己方神心 %d/7 · 古龙印记 %d/7"%[story.count_alliance(),story.count_player(),story.dragon_count()],"点击或按 V 打开世界局势面板。"])
+   button("world","深渊 %d%% · 神心 %d/7"%[roundi(story.abyss()),story.count_alliance()],300,62,196,28,false,story.abyss_tier()>=2,13)
+   inspect_number(Rect2(300,62,196,28),"世界局势 · V",["深渊侵蚀度 %d%%（%s）" % [roundi(story.abyss()),story.abyss_tier_name()],"联盟神心 %d/7 · 己方神心 %d/7 · 古龙印记 %d/7"%[story.count_alliance(),story.count_player(),story.dragon_count()],"点击或按 V 打开世界局势面板。"])
+  # 城防遇袭警示胶囊（己方城市 15 秒内遭攻击）
+  var alarm_idx=-1
+  var alarm_left=0.0
+  for ci_ in s.cities:
+   if ci_.f==s.who and ci_.hp>0 and s.t-float(ci_.get("attack_at",-999.0))<=15.0:
+    var lft=15.0-(s.t-float(ci_.attack_at))
+    if alarm_idx<0 or lft<alarm_left:alarm_idx=ci_.idx;alarm_left=lft
+  if alarm_idx>=0:
+   var has_boss=s.era==4 and s.route!=2 and s.units.any(func(v):return v.kind=="boss")
+   var ay=122.0 if has_boss else 54.0
+   var beat=0.5+0.5*sin(time*7.0)
+   var ar=Rect2(506,ay,268,32)
+   draw_style_box(ui["cap"],ar)
+   draw_rect(Rect2(506,ay,3,32),Color(1.0,0.42,0.32,0.65+0.35*beat))
+   draw_rect(ar,Color(1.0,0.55+0.25*beat,0.35,0.45+0.5*beat),false,1.5)
+   txt("⚠ "+CAPS[alarm_idx]+" 遇袭 · 点击定位",640,ay+17,14,Color(1.0,0.84+0.12*beat,0.72,1.0),1,true)
+   hot.append([ar,"alarm"])
+   if ar.has_point(mouse):mouse_tip="城防正在遭受攻击！点击定位至 "+CAPS[alarm_idx]
+  if crises.can_loom():
+   button("loom","命运织机 · 改写地脉",300,96,176,30,false,true,13)
+   inspect_number(Rect2(300,96,176,30),"命运织机 · 改写地脉（限一次）",["消耗 4 枚坎瑞亚记忆碎片：全体友军回复 50% 生命。","天理「虚假之天」屏障额外削弱 25%。"])
   tactics_overlay()
   for bi in 5:
    button(["soil","hunt","tab3","overview","track"][bi],["地块属性 T","讨伐巢穴","世界纪事 L","列国全图 M","定位自己"][bi],1152,400+38*bi,112,32,bi==0 and soil_view,false,13)
@@ -293,6 +315,7 @@ func hud():
   if near.size()>0 and not aiming:button("use","F    "+(near[0][0] if near.size()==1 else "选择交互对象   × "+str(near.size())),512,544,256,34,false,true,14)
   convoy_bar()
   if order>=0:tag("左键选择"+ORDERS[order]+"地点    ·    Esc 取消",Vector2(640,109),GOLD,16)
+ if attack_move:tag("攻击移动 · 左键选择目标地点    ·    Esc 取消",Vector2(640,109),RED,16)
  # ---- 底部居中悬浮中控台（三组圆角玻璃卡片，总宽 1040px，距底 10px） ----
  var f=s.who
  var active=player.active>s.t
@@ -377,14 +400,20 @@ func news_panel():
   if n>=s.feed.size():break
   var msg=s.feed[n]
   var y=132+j*27
+  var rid=news_count-n
+  var pin=s.get("feed_pos",{}).get(str(rid),null)
+  var has_pin=typeof(pin)==TYPE_ARRAY and pin.size()>=2
   var hover=Rect2(872,y-13,382,25).has_point(mouse)
   if hover:
    draw_rect(Rect2(872,y-12,382,24),Color(1,1,1,0.06))
-   mouse_tip=msg
+   mouse_tip=msg+("    ·    点击定位" if has_pin else "")
   var cut=msg
-  if font.get_string_size(cut,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x>368:
-   cut=msg.left(24)+"…"
+  if font.get_string_size(cut,HORIZONTAL_ALIGNMENT_LEFT,-1,14).x>352:
+   cut=msg.left(23)+"…"
   txt(written(cut,time-news_times.get(news_count-n,-100.0),32) if not news_offset else cut,878,y,14,JADE if j==0 and not news_offset else PAPER)
+  if has_pin:
+   mark(1248,y-5,GOLD,3)
+   hot.append([Rect2(872,y-13,382,25),"newsgo"+str(j)])
  hot.append([news_rect(),"newsbackground"])
 
 func detach():
@@ -491,6 +520,16 @@ func overview():
    mark(p.x,p.y-11,Color("f0b6ff"),4)
   elif u.kind in ["army","shade"] and visible_unit(u):
    box(p.x-3,p.y-3,6,6,colour(u.f),Color("05141a"))
+ for ci_ in 6:
+  if int(crises._c(ci_).state)==1:
+   var ccp=chart(s.cities[ci_].p)
+   var ph=fmod(time*0.85,1.0)
+   draw_arc(ccp,9.0+ph*14.0,0,TAU,32,Color(1.0,0.36+0.18*ph,0.3,0.9*(1.0-ph)),2.6,true)
+   draw_arc(ccp,7.0,0,TAU,24,Color("ff5a4a"),2.0,true)
+ if s.t<bounty_pin_until and bounty_pin!=Vector2.ZERO:
+  var bcp=chart(bounty_pin)
+  var bph=fmod(time*1.1,1.0)
+  draw_arc(bcp,6.0+bph*10.0,0,TAU,24,Color(1.0,0.82,0.45,0.9*(1.0-bph)),2.2,true)
  # 双层古铜海图框
  draw_rect(Rect2(OVER.position-Vector2(4,4),OVER.size+Vector2(8,8)),Color("b28a52"),false,2.0)
  draw_rect(Rect2(OVER.position-Vector2(8,8),OVER.size+Vector2(16,16)),Color("e0ba6c55"),false,1.0)
@@ -541,6 +580,10 @@ func interactions():
  for z in s.spots:
   if z.kind=="ruin" and z.seen and z.p.distance_to(player.p)<=TOUCH and story.can_return_dragon(z.i):
    a.append(["归还古龙大权 · "+story.ELE_NAMES[z.i],"dragon",z])
+ if int(crises._c(0).state)==1:
+  var pden=by_id.get(int(crises._c(0).get("den_uid",-1)))
+  if pden!=null and pden.hp>0 and pden.p.distance_to(player.p)<=TOUCH+40.0:
+   a.append(["交付 15 结晶 · 净化东风毒血","purify",0])
  return a
 
 func production_tip(c,r):
@@ -610,8 +653,8 @@ func town_help():
  heading("拓城手册")
  header_btn("tab4","返回手册",760,136)
  var lines=[
- ["交互","近身按 F。按 C 切换观察与操纵，观察时点击己城可远程进入市政厅。"],
- ["拓城","市政府组队迁出 32 人。在下方点击寻址，抵达后点击在此建城。"],
+ ["交互","近身按 F。按 C 切换观察与操纵；左侧政务栏「建造 / 外交 / 科研 / 人才」是四大国家级入口。"],
+ ["拓城","市政厅「军务拓城」组队迁出 32 人。在下方点击寻址，抵达后点击在此建城。"],
  ["驻防","回归编制将所选小队分配至各城。没有选择时召回全军。"],
  ["选址","本国单位可探路。T 查看已知地块，外地城镇需亲自到访。"],
  ["冶炼","元素结晶可在物品栏的结晶工坊消耗：觉醒、元素箭、西风淬炼或天理抗性。工业满级后冶矿厂也可产出。"],
@@ -677,3 +720,32 @@ func verdict_panel():
   card(304,y,672,66,"paper_card")
   button("take"+str(j+1),names[j],318,y+8,148,50,false,j==1,16)
   txt(details[j],486,y+33,15,RED if j==2 else PAPER)
+
+# ============================ 里程碑 2：冒险家协会悬赏面板 ============================
+func bounty_panel():
+ if tab>=0 or observing:return
+ var x=975
+ var y=344
+ if not bounty_fold:
+  button("bounty_fold","冒险家协会 · 悬赏  ▸",x,y,280,30,false,false,13)
+  inspect_number(Rect2(x,y,280,30),"冒险家协会 · 悬赏",["最多 3 条滚动悬赏：清剿 / 讨伐 / 护送 / 勘探 / 元素反应。","点击展开后点选悬赏即可定位目标；完成后 2 日刷新。"])
+  return
+ button("bounty_fold","冒险家协会 · 悬赏  ▾",x,y,280,30,true,false,13)
+ var px=688
+ var py=344
+ panel(px,py,282,132)
+ draw_rect(Rect2(px+3,py+10,3,112),Color("ffce78aa"))
+ if typeof(s.get("bounties"))!=TYPE_ARRAY:return
+ for i in 3:
+  if i>=s.bounties.size():break
+  var slot=s.bounties[i]
+  if typeof(slot)!=TYPE_DICTIONARY:continue
+  var ry=py+34+i*32
+  var r=Rect2(px+6,ry-13,270,30)
+  hot.append([r,"bounty"+str(i)])
+  var done=str(slot.get("state",""))=="done_wait"
+  if r.has_point(mouse):
+   draw_rect(r,Color(1,1,1,0.07))
+   mouse_tip="%s · %s（点击定位）"%[str(slot.get("desc","")),crises.bounty_progress_text(slot)]
+  txt(str(slot.get("desc","")),px+14,ry,13,DIM if done else PAPER)
+  txt(crises.bounty_progress_text(slot),px+14,ry+14,11,JADE if not done else DIM)

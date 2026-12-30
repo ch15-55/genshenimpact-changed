@@ -44,7 +44,7 @@ func cover():
  box(0,0,1280,720,Color(0.016,0.070,0.098,0.72*ea))
  var sc=lerpf(0.985,1.0,ea)
  if sc<0.9995:draw_set_transform(Vector2(640*(1.0-sc),360*(1.0-sc)),0,Vector2(sc,sc))
- panel(253,101,774,518)
+ panel(233,62,814,612)
  txt("选择操纵角色",640,146,30,GOLD,1,true)
  txt("选择你的开局势力，开启终焉纪元",640,170,13,DIM,1)
  for j in 8:
@@ -90,8 +90,13 @@ func cover():
  txt("天理苏醒",301,472,14,GOLD)
  for j in 4:button("len"+str(j),str(int(LEN[j]/DAY))+" 天",429+j*141,450,131,40,j==length_id,false,14)
  inspect_number(Rect2(295,445,700,52),"距离天理苏醒",["正常速度下，每个游戏日为 30 秒。","本局约 %d 分钟后进入终局。"%roundi(LEN[length_id]/60.0)])
- button("back_title","返回",295,536,148,46,false,false,15)
- button("go","开启纪元",716,536,267,46,false,true,19)
+ txt("难度",299,516,14,GOLD)
+ for j in 3:button("diff"+str(j),["休闲","标准","终焉"][j],350+j*92,495,84,34,diff_id==j,false,13)
+ inspect_number(Rect2(350,493,268,38),"难度",["休闲：敌军侵蚀较慢、危机期限更宽、巢穴增援更慢、Boss 血量 ×0.8。","标准：默认体验。","终焉：侵蚀更快、危机期限更短、巢穴增援更快、Boss 血量 ×1.3 且技能更频繁。"])
+ button("endless","无尽模式：" + ("开" if endless_sel else "关"),646,495,339,34,endless_sel,false,13)
+ inspect_number(Rect2(646,493,339,38),"无尽模式",["开启后关闭天理苏醒倒计时（时间到也不会自动进入终幕），可在第 3 幕从「世界局势 → 神心与深渊」迎接终局。","通关后结算页可继续游玩沙盒。"])
+ button("back_title","返回",295,552,148,46,false,false,15)
+ button("go","开启纪元",716,552,267,46,false,true,19)
  paper_mode=false
  if sc<0.9995:draw_set_transform(Vector2.ZERO)
  if intro_age<0:
@@ -113,14 +118,21 @@ func cover():
 
 func city_view():
  var c=s.cities[city]
- heading(CAPS[city]+"   /   "+("兵营" if sub==1 else "市政府"))
- if sub!=1 or observing or hall==city:header_btn("municipal","市政首页",760,136)
- else:header_btn("orders","军令与雇佣",756,140)
+ var title=("兵营" if sub==1 else ["城市建设","","科研与学者","人口与税收"][clampi(sub,0,3)])
+ heading(CAPS[city]+"   /   "+title)
+ if sub==0:header_btn("v:build","返回选城",760,136)
+ elif sub==2:
+  if c.f==s.who:header_btn("v:science","返回选城",760,136)
+  else:header_btn("municipal","市政首页",760,136)
+ elif sub==3:header_btn("municipal","市政首页",760,136)
+ elif sub==1:
+  if observing or hall==city:header_btn("municipal","市政首页",760,136)
+  else:header_btn("orders","军令与雇佣",756,140)
  city_metrics(c,327,150,626)
  if c.f!=s.who and sub==2:
-  card(328,224,622,250,"paper_card")
-  txt("资助当地平民成为独立学者，前往非敌对国遗迹。",344,258,16,JADE)
-  scholar_controls(c)
+  card(328,224,622,100,"paper_card")
+  txt("资助当地平民成为独立学者，前往非敌对国遗迹。",344,256,15,JADE)
+  scholar_controls(c,334)
   return
  if sub==1:
   if c.f!=s.who:
@@ -131,17 +143,16 @@ func city_view():
   txt("驻军名额  %d / %d"%[slots_used(c),beds(c)],332,238,15,GOLD)
   inspect_number(Rect2(328,217,259,39),"驻军名额",["包括在训人员，每座兵营增加 5 个名额。","现有元素结晶 %d"%s.crystals])
   txt("征募消耗人口，费用在入队时预扣。",946,238,13,DIM,2)
- else:
-  for j in 3:button("sub"+str([0,2,3][j]),["城市建设","科研与学者","人口税收"][j],328+j*211,216,200,34,sub==[0,2,3][j])
  if sub<2:
+  var ybase=224 if sub==0 else 260
   for j in (KINDS.size() if sub==0 else TROOP.size()):
    var k=KINDS[j] if sub==0 else 10+j
    var x=328+j%2*318
-   var y=260+floori(j/2.0)*46
+   var y=ybase+floori(j/2.0)*46
    var cost=expense(k)
    var r=Rect2(x,y,304,41)
    hot.append([r,"job"+str(k)])
-   var title=BUILD[k] if sub==0 else TROOP[j]
+   var btitle=BUILD[k] if sub==0 else TROOP[j]
    var why=""
    if sub==0:
     why=site_block(c,k)
@@ -155,7 +166,7 @@ func city_view():
    card(x,y,304,41,"paper_soft" if blocked else ("item_hover" if r.has_point(mouse) else "item"))
    if sub==0:tile(k,Vector2(x+25,y+37),.58)
    else:soldier(c.f,j,Vector2(x+25,y+37),.88)
-   txt(title,x+52,y+21,15,DIM if blocked else JADE)
+   txt(btitle,x+52,y+21,15,DIM if blocked else JADE)
    txt(("%d / 3" if k<3 else "Lv.%d")%c.build[k] if sub==0 else ["近战","远程"][j],x+138,y+21,13,DIM)
    sigil(2 if sub==0 else 3,x+232,y+20,22)
    txt(cost[2] if sub==0 else cost[3],x+288,y+21,15,RED if blocked else GOLD,2)
@@ -168,7 +179,7 @@ func city_view():
     else:rows.append("征用 1 人，每天维护 3 金、3 粮。")
     rows.append("独立完成约 %d 秒"%ceili(price/maxf(.01,industry.rate(c,k))))
     if blocked:rows.push_front(why)
-    inspect_number(r,title,rows)
+    inspect_number(r,btitle,rows)
   if sub==1:
    var payroll=trade.ledger(c.f)
    for j in 3:
@@ -187,38 +198,43 @@ func city_view():
    txt("选择建筑后，在地图上选址。",330,469,14,DIM)
    button("v:focus","城市发展  ·  "+industry.MODES[c.focus]+"  ›",719,450,231,38,false,true)
   button("worklist","施工 %d/%d   ·   队列 %d 项  ›"%[work_used(c),capacity(c),c.works.size()],328,507,288,37,false,false,15)
-  if sub!=1:
-   card(632,507,158,37,"paper_soft")
-   sigil(2,652,525,22)
-   txt("木材  %d"%me.r[2],670,525,15,GOLD)
-   resource_tip(2,Rect2(632,507,158,37))
-   button("delegate","委托 · "+court.PLAN[c.plan],803,507,147,37,c.plan>0,false,14)
+  card(632,507,158,37,"paper_soft")
+  sigil(2,652,525,22)
+  txt("木材  %d"%me.r[2],670,525,15,GOLD)
+  resource_tip(2,Rect2(632,507,158,37))
+  button("delegate","委托 · "+court.PLAN[c.plan],803,507,147,37,c.plan>0,false,14)
  elif sub==2:
-  card(328,258,622,102,"paper_soft")
+  card(328,224,622,102,"paper_soft")
   for j in 5:
-   button("tech"+str(j),TECH[j]+" "+str(me.tech[j])+"/3",336+122*j,268,114,38,me.research==j,false,14)
-   inspect_number(Rect2(336+122*j,264,114,68),TECH[j],["完成全部研究" if me.tech[j]>=3 else "基础耗时 %d 秒"%(120+60*me.tech[j]),"全国城市共同推进研究。"])
-   txt(str(research_cost(s.who,j))+" 金" if me.tech[j]<3 else "已完成",393+j*122,320,13,GOLD,1)
-  txt("选择一项技术开始全国研究。" if me.research<0 else "在研   "+TECH[me.research]+"    剩余进度  %d"%ceili(me.clock),338,346,15,JADE)
-  scholar_controls(c)
+   button("tech"+str(j),TECH[j]+" "+str(me.tech[j])+"/3",336+122*j,234,114,38,me.research==j,false,14)
+   inspect_number(Rect2(336+122*j,230,114,68),TECH[j],["完成全部研究" if me.tech[j]>=3 else "基础耗时 %d 秒"%(120+60*me.tech[j]),"全国城市共同推进研究。"])
+   txt(str(research_cost(s.who,j))+" 金" if me.tech[j]<3 else "已完成",393+j*122,286,13,GOLD,1)
+  txt("选择一项技术开始全国研究。" if me.research<0 else "在研   "+TECH[me.research]+"    剩余进度  %d"%ceili(me.clock),338,312,15,JADE)
+  scholar_controls(c,334)
+  button("worklist","施工 %d/%d   ·   队列 %d 项  ›"%[work_used(c),capacity(c),c.works.size()],328,506,288,37,false,false,15)
+  card(632,506,158,37,"paper_soft")
+  sigil(2,652,524,22)
+  txt("木材  %d"%me.r[2],670,524,15,GOLD)
+  resource_tip(2,Rect2(632,506,158,37))
+  button("delegate","委托 · "+court.PLAN[c.plan],803,506,147,37,c.plan>0,false,14)
  else:
   for j in 3:
-   var y=258+j*44
+   var y=226+j*44
    card(328,y,622,38,"item")
    txt(GOODS[j+1]+"  在岗 %d/%d"%[c.live[j],c.workers[j]],342,y+19,15)
    button("less"+str(j),"−",478,y+3,42,32)
    button("more"+str(j),"+",526,y+3,42,32)
    bar(592,y+15,342,8,float(c.live[j])/maxi(1,c.workers[j]),JADE)
-  card(328,392,622,42,"paper_soft")
-  txt("待业  %d 人"%idle(c),342,413,15,DIM)
-  txt("分配优先",712,413,14,DIM)
-  button("prior",["自动平衡","粮食","木材","矿石"][c.prior]+"   ›",786,396,154,34)
-  tax_row(444)
-  card(328,492,622,52,"paper_card")
-  txt("人口增长  %.1f / %.1f"%[c.birth,threshold(c.pop)],342,510,15,JADE)
-  txt("上日新增 %d 人"%c.newborn,936,510,14,DIM,2)
-  bar(342,530,594,6,c.birth/threshold(c.pop),JADE)
-  inspect_number(Rect2(328,492,622,52),"人口增长",["增长系数 %d%%"%(growth_rate(c)*100),"上日增长用粮 %.1f"%c.invested,"上日净粮 %+.1f"%(c.output[0]-c.invested),"每日最多新增 3 人。"])
+  card(328,360,622,42,"paper_soft")
+  txt("待业  %d 人"%idle(c),342,381,15,DIM)
+  txt("分配优先",712,381,14,DIM)
+  button("prior",["自动平衡","粮食","木材","矿石"][c.prior]+"   ›",786,364,154,34)
+  tax_row(404)
+  card(328,452,622,52,"paper_card")
+  txt("人口增长  %.1f / %.1f"%[c.birth,threshold(c.pop)],342,470,15,JADE)
+  txt("上日新增 %d 人"%c.newborn,936,470,14,DIM,2)
+  bar(342,490,594,6,c.birth/threshold(c.pop),JADE)
+  inspect_number(Rect2(328,452,622,52),"人口增长",["增长系数 %d%%"%(growth_rate(c)*100),"上日增长用粮 %.1f"%c.invested,"上日净粮 %+.1f"%(c.output[0]-c.invested),"每日最多新增 3 人。"])
 
 func tax_row(y):
  for j in 3:
@@ -381,16 +397,16 @@ func help():
  header_btn("elements","元素反应表",764,132)
  header_btn("town_help","拓城手册",620,134)
  var rows=[
- ["移动","WASD 移动，长按 Shift 疾跑（消耗体力），短按 Shift 冲刺闪避（25 体力，1.8 秒冷却，0.35 秒无敌）。右键自动绕山，海上自动换船。"],
- ["镜头","C 切换观察与操纵。右键拖动，选址时 WASD 移动视角。"],
- ["时间","P 暂停，1 至 4 调速。F5 保存，F9 读取。界面内暂停，议政厅除外。"],
- ["交互","框选士兵后点入队，最多随行 8 队。回城会返回原驻地。"],
- ["战斗","空格朝鼠标普攻。Q 选点时左键确认，右键取消，滚轮拉远。"],
+ ["移动","WASD 移动，长按 Shift 疾跑，短按 Shift 冲刺闪避（25 体力 · 0.35 秒无敌 · 1.8 秒冷却）。右键自动绕山，海上自动换船。"],
+ ["镜头","C 切换观察 / 操纵；M 列国全图；V 世界局势（神之心 / 深渊 / 七国危机）；T 地块属性。"],
+ ["时间","P 暂停，1 至 4 调速（双击 1-3 或 Alt+1-3 召回编组）。F5 保存，F9 读取。"],
+ ["政务","左侧政务栏：建造 / 外交 / 科研 / 人才；市政厅只办理本城事务。框选士兵点入队，最多随行 8 队。"],
+ ["战斗","空格普攻，Q 选点后左键确认。Ctrl+1/2/3 存编组，Alt+1/2/3 召回；短按 A 再左键攻击移动。"],
  ["E 技",battle.SK_E[s.who]+"   "+battle.NOTES[s.who][0]+"   /   %d 秒"%battle.E_CD[s.who]],
  ["Q 技",battle.SK_Q[s.who]+"   "+battle.NOTES[s.who][1]+"   /   %d 秒"%battle.Q_CD[s.who]],
  ["被动",battle.NOTES[s.who][2]],
- ["研究","亲自发现古龙遗迹后，在市政府花 200 金派一名平民研习。"],
- ["终局","按 F 封印天钉（需 2 证据+18 矿）；V 看神心/深渊，击败四执政与天理。"]]
+ ["研究","发现古龙遗迹后，在左侧「科研」选城并花 200 金派学者（无地降临者可在友邦市政厅资助学者）。"],
+ ["终局","按 F 封印天钉（需 2 证据+18 矿）；V 看神心 / 深渊 / 危机，击败四执政与天理。"]]
  for j in rows.size():
   var y=156+39*j
   card(328,y,622,35,"item" if j%2==0 else "paper_soft")
@@ -410,9 +426,12 @@ func system_menu():
  button("slots","存档管理",732,198,192,34,false,false,14)
  card(340,246,600,72,"paper_card")
  txt("画面显示",356,268,12,GOLD)
- button("fullscreen","全屏 " + ("开" if cfg_fullscreen else "关"),356,278,170,34,cfg_fullscreen,false,14)
- button("res","分辨率 %d×%d"%[RESOLUTIONS[cfg_res].x,RESOLUTIONS[cfg_res].y],534,278,200,34,false,false,14)
- button("fog","敌军迷雾 " + ("开" if fog else "关"),742,278,180,34,fog,false,14)
+ button("fullscreen","全屏 " + ("开" if cfg_fullscreen else "关"),356,278,136,34,cfg_fullscreen,false,13)
+ button("res","分辨率 %d×%d"%[RESOLUTIONS[cfg_res].x,RESOLUTIONS[cfg_res].y],500,278,190,34,false,false,13)
+ button("fog","敌军迷雾 " + ("开" if fog else "关"),698,278,110,34,fog,false,13)
+ button("shake","镜头震动 " + ("开" if cfg_shake else "关"),816,278,112,34,cfg_shake,13)
+ inspect_number(Rect2(698,278,110,34),"敌军迷雾",["关闭后可直接看到全图敌军与单位。"])
+ inspect_number(Rect2(816,278,112,34),"镜头震动",["主角 Q 爆发与 Boss 预警引爆时轻微震屏（3–5px / 0.16s）。","写入 settings.cfg，可随时开关。"])
  card(340,326,600,72,"paper_card")
  txt("音频设置",356,348,12,GOLD)
  button("sound","音乐 " + ("开" if sound else "关"),356,358,150,34,sound,false,14)
@@ -590,10 +609,10 @@ func council_page():
  draw_style_box(ui["header"],Rect2(124,65,1032,62))
  sigil(11,163,97,40)
  txt("议政厅",194,96,25,Color("fff1cf"),0,true)
- for i in (3 if capital_right() else 2):button("cab"+str(i),["人才列传","城市委托","国策路线"][i],332+143*i,76,134,40,chamber==i,false,16)
+ for i in (3 if not homes(s.who).is_empty() else 2):button("cab"+str(i),["人才列传","城市委托","国策路线"][i],332+143*i,76,134,40,chamber==i,false,16)
  txt("国库  %d 金"%me.r[0],930,96,15,GOLD,2)
  resource_tip(0,Rect2(770,77,165,38))
- button("municipal","市政首页",959,77,104,38,false,false,14)
+ if hall>=0 and not remote_active:button("municipal","市政首页",959,77,104,38,false,false,14)
  button("close","×",1080,77,56,38,false,false,21)
  paper_mode=true
  if chamber==0:talent_page()
@@ -767,7 +786,7 @@ func doctrines():
     button("path"+str(i),"立案  %d 金 · %d 秒"%[70+j*40,25+j*15],x+13,y+93,218,38,false,true,14)
    else:pill("已生效" if done else "尚未解锁",x+122,y+116,JADE if done else DIM,12,1)
  card(142,584,993,42,"paper_soft")
- txt("每项另需 30 木材和 15 矿石。日常国策请在首都市政府调整。",158,605,14,DIM)
+ txt("每项另需 30 木材和 15 矿石。日常国策请在首都「市政厅 → 民生政令」调整。",158,605,14,DIM)
  txt("储备   %d 木   %d 矿"%[me.r[2],me.r[3]],1118,605,15,GOLD,2)
 
 func hall_access(c):
@@ -795,9 +814,8 @@ func municipal():
  if c.f==8:
   card(329,264,621,196,"paper_card")
   txt("无主之城    /    交付 80 金和 30 粮可接管城市。",640,320,17,DIM,1)
-  button("found","和平接管",346,386,184,44,false,true)
-  button("equipment_shop","装备交易",546,386,184,44)
-  button("cabinet","人才列传",746,386,188,44)
+  button("found","和平接管",444,386,184,44,false,true)
+  button("equipment_shop","装备交易",644,386,184,44)
   return
  if enemy(s.who,c.f):
   card(360,316,560,120,"paper_card")
@@ -806,37 +824,39 @@ func municipal():
  if not own:
   card(329,240,621,268,"paper_card")
   txt("来访事务",640,270,20,JADE,1,true)
-  button("market","国家贸易",344,308,190,46)
-  button("equipment_shop","装备交易",545,308,190,46)
-  button("cabinet","议政厅与委托",746,308,190,46)
-  if visitor:button("sponsor_visit","资助学者",431,376,199,42)
-  if cap:button("envoys","信使与七国会议",647,376,199,42,false,true)
+  button("market","国家贸易",444,308,190,46)
+  button("equipment_shop","装备交易",644,308,190,46)
+  if visitor:button("sponsor_visit","资助学者",545,366,190,42)
   if s.who==7 and homes(7).is_empty():
-   if visitor and c.idx<7:button("lobby","游说联军",431,428,199,38,false,true,14)
-   button("capital","前往星渡城接管（80 金 30 粮）",640 if visitor and c.idx<7 else 431,428,270 if visitor and c.idx<7 else 415,38,false,true,13)
-  txt("无领地时可借访友邦首都派遣信使。",640,486,14,DIM,1)
+   if visitor and c.idx<7:
+    button("lobby","游说联军",431,420,199,38,false,true,14)
+    button("capital","前往星渡城接管（80 金 30 粮）",640,420,270,38,false,true,13)
+   else:
+    button("capital","前往星渡城接管（80 金 30 粮）",515,420,270,38,false,true,13)
+  else:
+   txt("建造、外交、科研、人才请通过左侧政务栏办理。",640,486,13,DIM,1)
   return
- for j in 4:
-  var y=245+61*j
-  button("hall_"+str(j),"      "+["城建民生","军务拓城","商贸财政","国政人才"][j],329,y,166,49,j==hall_section,false,16)
-  sigil([8,13,12,9][j],359,y+24,29)
+ var y0=281
+ for j in 3:
+  var y=y0+61*j
+  button("hall_"+str(j),"      "+["民生政令","军务拓城","商贸财政"][j],329,y,166,49,j==hall_section,false,16)
+  sigil([8,13,12][j],359,y+24,29)
  var actions=[]
  match hall_section:
   0:
-   actions=[["sub0","城市建设","安排新建筑与升级"],["v:focus","发展方向",industry.MODES[c.focus]],["sub3","人口与税收","分配劳力，调整税率"],["sub2","科研与学者","研究技术，派遣学者"]]
+   actions=[["v:focus","发展方向",industry.MODES[c.focus]],["sub3","人口与税收","分配劳力，调整税率"]]
+   if cap:actions.append(["policies","日常国策","调整全国日常施政重心"])
+   else:txt("日常国策仅在首都「民生政令」中调整。",544,y0+2*61+18,13,DIM)
   1:
    if c.build[5]>0:actions.append(["local_training","训练士兵","已用名额 %d / %d"%[slots_used(c),beds(c)]])
    var label="名额已满" if slots_used(c)>=beds(c) else ("金币不足" if me.r[0]<MERC_PRICE else "立即驻防")
    actions.append(["hire_guard","雇佣步兵","%d 金   ·   "%MERC_PRICE+label])
    actions.append(["charter","组建拓城队","携带人口和物资建城"])
-  2:actions=[["market","市政市场","安排商队和国家贸易"],["equipment_shop","装备交易","买卖武器、防具和箭矢"],["finance","国家财政","查看收支与商路"]]
-  3:
-   actions=[["cabinet","议政厅","招募人才，委托城市"]]
-   if cap:actions.append_array([["policies","国策与路线","调整国家发展路线"],["envoys","信使与会议","派遣信使，召集七国"]])
-   else:txt("国策与信使仅在首都市政厅办理。",541,343,15,DIM)
+  2:
+   actions=[["market","市政市场","安排商队和国家贸易"],["equipment_shop","装备交易","买卖武器、防具和箭矢"],["finance","国家财政","查看收支与商路"]]
  for j in actions.size():
   var a=actions[j]
-  var y=245+j*61
+  var y=y0+j*61
   var r=Rect2(514,y,436,49)
   hot.append([r,a[0]])
   card(514,y,436,49,"item_hover" if r.has_point(mouse) else "item")
@@ -862,20 +882,20 @@ func policies():
  txt(["不额外调整生产。","农场增产 25%，更易达到增长门槛。","征兵加速，生产效率降低。","商队售价提高。","增产矿石，农业效率下降。","提高满意度。","征兵加速，满意度持续下降。"][me.policy],344,366,16,GOLD)
  button("doctrine","进入国策路线",328,418,224,46,false,true)
 
-func scholar_controls(c):
- card(328,368,622,102,"paper_card")
- txt("遗迹成果  %d     世界论文  %d     学界里程碑 %d/3"%[s.results,s.papers,int(s.get("paper_tier",0))],342,390,14,GOLD)
- inspect_number(Rect2(328,368,622,36),"遗迹成果",["每名在岗学者每秒提交 1 篇。","每 20 篇本国成果可获得 1 份证据。","世界论文 100 / 250 / 500 篇触发全提瓦特回响。"])
+func scholar_controls(c,y0=368):
+ card(328,y0,622,102,"paper_card")
+ txt("遗迹成果  %d     世界论文  %d     学界里程碑 %d/3"%[s.results,s.papers,int(s.get("paper_tier",0))],342,y0+22,14,GOLD)
+ inspect_number(Rect2(328,y0,622,36),"遗迹成果",["每名在岗学者每秒提交 1 篇。","每 20 篇本国成果可获得 1 份证据。","世界论文 100 / 250 / 500 篇触发全提瓦特回响。"])
  var known=known_ruins()
- if known.is_empty():txt("尚未发现古龙遗迹。亲自前往远离首都的荒野探索。",342,434,15,JADE)
+ if known.is_empty():txt("尚未发现古龙遗迹。亲自前往远离首都的荒野探索。",342,y0+66,15,JADE)
  else:
   if ruin_id not in known:ruin_id=known[0]
-  button("cycle_ruin",NAMES[ruin_id]+"遗迹  ›",342,414,138,40)
-  button("scholar","平民转学者并派遣  200 金",488,414,236,40,false,true)
-  button("inspect","进度与召回",732,414,204,40)
- card(328,480,622,42,"paper_soft")
- txt("工业满级可生产元素结晶（每座在岗冶矿厂每 5 天产出 1 枚）。",342,501,14,JADE)
- inspect_number(Rect2(328,480,622,42),"元素结晶",["每座在岗冶矿厂每 5 天产出 1 枚。"])
+  button("cycle_ruin",NAMES[ruin_id]+"遗迹  ›",342,y0+46,138,40)
+  button("scholar","平民转学者并派遣  200 金",488,y0+46,236,40,false,true)
+  button("inspect","进度与召回",732,y0+46,204,40)
+ card(328,y0+112,622,42,"paper_soft")
+ txt("工业满级可生产元素结晶（每座在岗冶矿厂每 5 天产出 1 枚）。",342,y0+133,14,JADE)
+ inspect_number(Rect2(328,y0+112,622,42),"元素结晶",["每座在岗冶矿厂每 5 天产出 1 枚。"])
 
 func ruin_view():
  heading(NAMES[ruin_id]+"    /    古龙遗迹")
@@ -1220,8 +1240,16 @@ func soil_tip():
   return
  var t=terrain(p)
  var k=towns.soil(p)
- var msg="山脉 · 禁止通行" if t==6 else ("水域 · 乘船通过" if t==1 else towns.land_name(k,p)+" · "+SUIT[k])
- if t==8:msg="桥梁 · 步行通行，享受道路加速"
+ var msg=""
+ if t==6:msg="山脉 · 禁止通行"
+ elif t==1:msg="水域 · 乘船通过"
+ elif t==8:msg="桥梁 · 步行通行并享受道路加速；驻守单位防御 +25%（隘口死守）"
+ elif t==4:msg="河流（浅水/河畔）· 每 3 秒自动附着 4 秒水元素（潮湿）"
+ else:
+  msg=towns.land_name(k,p)+" · "+SUIT[k]
+  if t==2:msg+="    |    雪原：冰系反应（冻结/超导/熔化）+15%"
+  elif t==3:msg+="    |    沙漠：火系反应（蒸发/超载/燃烧）+15%"
+  if shallow_water(p):msg+="    |    近海：每 3 秒附着水元素（潮湿）"
  if zoom<.62:msg+="    放大查看格网"
  if mouse_tip=="":mouse_tip=msg
 
@@ -1455,7 +1483,7 @@ func city_desk():
   txt("%d  ›"%c.works.size(),912,y+19,14,JADE,1)
  if cities.is_empty():
   card(360,248,560,176,"paper_card")
-  txt("尚未建国。可以到友好城市市政府资助学者。",640,286,16,DIM,1)
+  txt("尚未建国。可前往友邦城市的市政厅「资助学者」。",640,286,16,DIM,1)
   txt("降临者：前往星渡城，靠近市政厅按 F 和平接管（80 金 30 粮）。",640,318,14,JADE,1)
   button("capital","前往星渡城接管（80 金 30 粮）",500,352,280,44,false,true,15)
  txt("点击城市可远程办理。按 C 返回角色。",333,521,14,DIM)
@@ -1593,6 +1621,8 @@ func ending_grade():
 
 func ending_comment():
  match s.won:
+  "古龙复权 · 无神之世":return "神座崩解，古龙大权重归大地。不再有神被钉上高天，提瓦特由人自己守望。"
+  "冬之黎明 · 铁血弑神":return "七枚神之心尽归一人之手，至冬的铁血最终刺穿了虚假之天。"
   "七国同心":return "七国旗帜并肩而立，提瓦特的黎明由所有人共同守候。"
   "文明联盟":return "松散的盟约凝成了真正的文明共同体，历史翻开了新页。"
   "无冕之王":return "没有一寸领土的旅者，却赢得了整个提瓦特的敬意。"
@@ -1620,32 +1650,35 @@ func ending_view():
  for u in s.units:
   if u.kind=="army" and u.f==s.who:maxlv=maxi(maxlv,int(u.get("level",1)))
  var allies=s.n.slice(0,7).filter(func(a):return a.ally).size()
- var stats=[["耗时天数",str(int(s.t/DAY)+1)+" 天"],["总人口峰值",str(pop_peak)],["元素反应次数",str(int(s.reactions))],["清剿巢穴数",str(int(s.get("nests",0)))],["击破执政数",str(int(s.get("bosses_killed",0)))],["文明联合国家",str(allies)+" 国"],["最高功勋等级","Lv."+str(maxlv)],["重启证据",str(s.evidence)+" / 2"]]
+ var stats=[["耗时天数",str(int(s.t/DAY)+1)+" 天"],["总人口峰值",str(pop_peak)],["元素反应次数",str(int(s.reactions))],["清剿巢穴数",str(int(s.get("nests",0)))],["击破执政数",str(int(s.get("bosses_killed",0)))],["文明联合国家",str(allies)+" 国"],["最高功勋等级","Lv."+str(maxlv)],["重启证据",str(s.evidence)+" / 2"],["化解危机国家",str(crises.resolved_count())+" / 6"],["神之心（己方 / 联盟）","%d / %d"%[story.count_player(),story.count_alliance()]],["古龙印记",str(story.dragon_count())+" / 7"],["完成悬赏",str(int(s.get("bounty_done",0)))+" 次"]]
  for i in stats.size():
   var sx=329+(i%4)*156
-  var sy=282+floori(i/4.0)*72
-  card(sx,sy,149,64,"paper_soft")
-  txt(stats[i][0],sx+10,sy+18,12,DIM)
-  txt(stats[i][1],sx+10,sy+44,17,JADE)
+  var sy=280+floori(i/4.0)*58
+  card(sx,sy,149,52,"paper_soft")
+  txt(stats[i][0],sx+10,sy+16,11,DIM)
+  txt(stats[i][1],sx+10,sy+38,15,JADE)
  button("ending_history","查看世界纪事",329,470,210,42,false,false,14)
  button("go_new_era","开启新纪元",554,470,210,42,false,true,14)
  button("menu","返回标题",779,470,168,42,false,false,14)
- txt("结局已记录至 user://codex.cfg · 可在标题页「结局图鉴」查看全部结局",640,529,12,DIM,1)
+ if bool(s.get("endless",false)) and s.won!="":
+  button("endless_continue","继续游玩 · 无尽模式",478,514,324,36,false,true,14)
+ else:
+  txt("结局已记录至 user://codex.cfg · 可在标题页「结局图鉴」查看全部结局",640,529,12,DIM,1)
 
 func codex_view():
  heading("结局图鉴   %d / %d"%[codex_count(),ENDINGS.size()])
- var descs={"七国同心":"七国联合并击败天理","文明联盟":"击败天理且至少有盟国","无冕之王":"降临者无领地击败天理","唯一帝国":"七国首都尽归己手","孤星破晓":"击败天理但盟友凋零","最后的文明":"击败天理仅余最后文明","惨胜":"击败天理但伤亡惨重","天理的代行者":"接受敕令，肃清诸国","文明终焉":"主角倒下或城市尽失"}
+ var descs={"七国同心":"七国联合并击败天理","文明联盟":"击败天理且至少有盟国","无冕之王":"降临者无领地击败天理","唯一帝国":"七国首都尽归己手","孤星破晓":"击败天理但盟友凋零","最后的文明":"击败天理仅余最后文明","惨胜":"击败天理但伤亡惨重","天理的代行者":"接受敕令，肃清诸国","文明终焉":"主角倒下或城市尽失","古龙复权 · 无神之世":"归还 ≥2 枚古龙大权并击败天理","冬之黎明 · 铁血弑神":"独持 ≥5 枚神之心并击败天理"}
  for i in ENDINGS.size():
   var nm=ENDINGS[i]
   var un=codex_unlocked(nm)
   var bx=329+(i%2)*314
-  var by=160+floori(i/2.0)*66
-  draw_style_box(ui["paper_card"] if un else ui["paper_soft"],Rect2(bx,by,304,58))
-  pill("已解锁" if un else "未解锁",bx+12,by+29,JADE if un else DIM,12,0)
-  txt(nm,bx+88,by+24,15,GOLD if un else DIM)
-  txt(str(descs.get(nm,"")),bx+88,by+43,12,PAPER if un else DIM)
- box(329,506,620,1,RIM)
- button("codex_close","返回标题",493,516,294,34,false,true,14)
+  var by=154+floori(i/2.0)*54
+  draw_style_box(ui["paper_card"] if un else ui["paper_soft"],Rect2(bx,by,304,48))
+  pill("已解锁" if un else "未解锁",bx+12,by+24,JADE if un else DIM,12,0)
+  txt(nm,bx+86,by+20,14,GOLD if un else DIM)
+  txt(str(descs.get(nm,"")),bx+86,by+37,11,PAPER if un else DIM)
+ box(329,486,620,1,RIM)
+ button("codex_close","返回标题",493,497,294,34,false,true,14)
 
 # ============================ 里程碑 1：世界局势面板 & 至冬购心弹窗 ============================
 func story_offer_panel():
@@ -1670,8 +1703,16 @@ func story_offer_panel():
  txt("当前：联盟神心 %d/7 · 己方神心 %d/7 · 古龙印记 %d/7"%[story.count_alliance(),story.count_player(),story.dragon_count()],640,492,12,JADE,1)
 
 func world_panel():
- heading("世界局势 · 神之心与深渊")
+ heading("世界局势")
+ header_btn("world_tab0","神心与深渊",636,126,world_page==0,false,13)
+ header_btn("world_tab1","七国危机",766,122,world_page>=1,false,13)
  paper_mode=true
+ if world_page==2:
+  crisis_detail_body()
+  return
+ if world_page==1:
+  crisis_list_body()
+  return
  # ---- 左列：深渊侵蚀度 ----
  var ab=story.abyss()
  var tier=story.abyss_tier()
@@ -1696,6 +1737,10 @@ func world_panel():
  txt("天理苏醒节奏 ×%.2f · 约第 %d 日进入终局"%[float(s.get("awaken_factor",1.0)),ceili(story.awaken_limit()/DAY)],336,404,13,GOLD)
  txt("清剿传送门、封印天钉、归还古龙大权可降低侵蚀。",336,426,12,DIM)
  txt("侵蚀越高，终局越可能面对「深渊大潮 + 四执政」夹击。",336,444,12,DIM)
+ txt("按 Esc 关闭 · 顶部切换「七国危机」查看并发危机与驰援。",336,478,12,DIM)
+ if bool(s.get("endless",false)) and int(s.era)==3 and not bool(s.get("endless_final",false)):
+  button("endless_final","迎接终局（无尽模式）",336,500,230,34,false,true,13)
+  inspect_number(Rect2(336,500,230,34),"无尽模式 · 迎接终局",["关闭天理倒计时后不会自动进入终幕；点击后立刻推进至第 4 幕并开始终局决战。"])
  # ---- 右列：神之心 ----
  txt("神之心",648,166,16,GOLD,0,true)
  txt("联盟 %d/7 · 己方 %d/7"%[story.count_alliance(),story.count_player()],952,166,12,DIM,2)
@@ -1727,3 +1772,160 @@ func world_panel():
  txt("古龙共鸣：持神之心且论文≥60，在该国古龙遗迹按 F。",648,484,12,DIM)
  txt("购心：外交 → 战争与同盟 → 求购神之心（360 金）。",648,500,12,DIM)
  txt("攻陷他国首都、拦截愚人众使团也能夺取神之心。",648,516,12,DIM)
+
+# ============================ 里程碑 2：七国危机 / 抉择弹窗 / 备战总览 ============================
+func crisis_list_body():
+ var sy=158
+ txt("七国危机动态",336,sy+4,15,GOLD,0,true)
+ txt("坎瑞亚记忆碎片 %d/%d · 已化解 %d/6 · 悬赏完成 %d"%[int(s.get("memories",0)),crises.LOOM_NEED,crises.resolved_count(),int(s.get("bounty_done",0))],952,sy+4,12,DIM,2)
+ for i in 6:
+  var c=crises._c(i)
+  var st=int(c.state)
+  var y=186+i*55
+  draw_style_box(ui["paper_card"] if st==1 else ui["paper_soft"],Rect2(336,y,616,49))
+  draw_rect(Rect2(336,y+8,3,33),RED if st==3 else colour(i))
+  txt(crises.COUNTRIES[i]+" · "+crises.TITLES[i],348,y+18,14,RED if st==3 else (colour(i) if st!=0 else DIM),0,true)
+  var stcol=JADE if st in [2,4] else (RED if st==3 else (GOLD if st==1 else DIM))
+  pill(crises.state_text(i),596,y+8,stcol,11,0)
+  txt(crises.status_line(i),348,y+38,11,PAPER if st==1 else DIM)
+  button("cr_go"+str(i),"定位",782,y+11,50,27,false,false,12)
+  button("cr_tp"+str(i),"传送",836,y+11,50,27,false,anchor_on(s.cities[i]),12)
+  inspect_number(Rect2(836,y+11,50,27),"锚点传送",["一键传送至该国首都（需已解锁传送锚点并在冷却外）。"])
+  button("cr_view"+str(i),"查看",890,y+11,50,27,false,st==1,12)
+ txt("「定位」聚焦事发地，「传送」直达已解锁锚点首都，「查看」可净化 / 治水 / 粉碎神座 / 净化世界树 / 派援军。",640,522,11,DIM,1)
+
+func crisis_detail_body():
+ var i=clampi(crisis_focus,0,5)
+ var c=crises._c(i)
+ var st=int(c.state)
+ txt(crises.COUNTRIES[i]+" · "+crises.TITLES[i],336,166,18,RED if st==3 else GOLD,0,true)
+ var stcol=JADE if st in [2,4] else (RED if st==3 else (GOLD if st==1 else DIM))
+ pill(crises.state_text(i),952,162,stcol,12,2)
+ txt(crises.status_line(i),336,196,14,PAPER)
+ var dl=crises.effect_lines(i)
+ var ytxt=226
+ for k in mini(3,dl.size()):
+  var lines=wrap_px(dl[k],604,12)
+  for li in mini(2,lines.size()):
+   txt(lines[li],336,ytxt+li*15,12,DIM)
+  ytxt+=32
+ var y0=400
+ match i:
+  0:
+   if st==1:
+    button("cr_mond_purify","交付 15 结晶 · 净化东风毒血",336,y0,282,38,false,s.crystals>=15,13)
+    inspect_number(Rect2(336,y0,282,38),"净化东风毒血",["消耗 15 元素结晶：立即化解蒙德危机（东风的庇佑生效）。","当前结晶：%d"%s.crystals])
+  1:
+   if st==1:
+    txt("清剿来袭的漩涡魔物，守住璃月港城防 50% 以上即可化解。",336,y0+10,13,JADE)
+    txt("已现身至第 %d/3 波 · 剩余 %d 天"%[int(c.wave),crises.days_left(1)],336,y0+34,12,DIM)
+  2:
+   if st==1 and s.who!=2:
+    var okp=friend(2,s.who) or bool(s.n[2].ally)
+    button("cr_inazuma_press","外交施压 · 废除眼狩令",336,y0,250,38,false,okp,13)
+    inspect_number(Rect2(336,y0,250,38),"外交施压",["需与稻妻结盟（同盟）或邀请其加入文明联合。","或直接清剿踏鞴砂炉心巢穴。"])
+    txt("当前：%s"%("可施压" if okp else "需先结盟/联合"),600,y0+24,12,JADE if okp else DIM)
+  3:
+   if st==1:
+    var okc=int(s.papers)>=40 or crises.shrine_abyss_cleared()
+    button("cr_sumeru_clean","关闭虚空 · 净化世界树",336,y0,282,38,false,okc,13)
+    inspect_number(Rect2(336,y0,282,38),"净化世界树",["需清理须弥深渊传送门 或 世界论文≥40。","效果：深渊侵蚀 -22%、重启证据 +1、深渊压力消除。","当前论文 %d / 40"%int(s.papers)])
+  4:
+   if st==1:
+    var okw=me.r[0]>=280.0 and s.crystals>=35
+    button("cr_font_water","治水 · 280 金 + 35 结晶",336,y0,250,38,false,okw,13)
+    inspect_number(Rect2(336,y0,250,38),"倾国治水",["投入 280 金与 35 结晶堵住胎海裂隙，保住水神之心与水神神座。","当前：%d 金 / %d 结晶"%[int(me.r[0]),s.crystals]])
+    var okd=story.holder(4)==4 and not story.dragon_returned(4)
+    button("cr_font_dragon","粉碎神座 · 归还古龙大权",596,y0,278,38,false,okd,13)
+    inspect_number(Rect2(596,y0,278,38),"粉碎水神神座",["水神之心直接归还古龙（跳过论文门槛），获得古龙印记。","立刻解除胎海危机、人口与满意度上升，终局获 2 支潮汐龙裔亲卫。"])
+    button("cr_font_wait","放任不管",336,y0+46,150,32,false,false,12)
+  5:
+   if st==1:
+    button("cr_natlan_aid","派遣援军 · 50 金",336,y0,250,38,false,me.r[0]>=50.0,13)
+    inspect_number(Rect2(336,y0,250,38),"派遣援军",["花费 50 金：2 名精锐抵达圣火城协防 4 天，并获得「无人独自战斗」资格。","主角或部队直接攻击深渊潮同样视为驰援。"])
+    txt("剩余深渊潮单位 %d · 剩余 %d 天"%[crises.crisis_units(5).size(),crises.days_left(5)],600,y0+24,12,JADE)
+ var tc=crises.COUNTRIES[i]+"首都"
+ button("cr_go"+str(i),"定位事发地",336,486,118,34,false,false,13)
+ if st==1:
+  var can_tp=anchor_on(s.cities[i])
+  button("cr_tp"+str(i),"传送至"+tc,464,486,150,34,false,can_tp,12)
+  inspect_number(Rect2(464,486,150,34),"锚点传送",["需已解锁该国首都传送锚点（到访过或与其交好）并在传送冷却外。"])
+ button("cr_back","← 返回危机列表",824,486,128,34,false,false,13)
+
+func crisis_offer_panel():
+ var o=s.get("crisis_offer",{})
+ var i=int(o.get("crisis",-1))
+ if i==2:
+  heading("稻妻抉择 · 眼狩令与炉心")
+  txt("眼狩令已下，稻妻站在命运的岔路。你选择——",640,168,15,PAPER,1)
+  card(340,196,600,116,"paper_card")
+  txt("废除眼狩令 · 千手百眼",358,222,17,GOLD)
+  txt("全军神之眼觉醒率 ×2；每名觉醒士兵使雷神 Q 雷刃伤害 +4%（最多 +80%）。",358,250,13,PAPER)
+  txt("士兵保留愿望与觉醒，稻妻走向开放。",358,274,12,JADE)
+  button("co0","废除眼狩令",812,232,112,40,false,true,13)
+  card(340,326,600,116,"paper_soft")
+  txt("坚持永恒 · 眼狩令",358,352,17,GOLD)
+  txt("雷神个人伤害 +40%、城防翻倍；士兵不再觉醒神之眼。",358,380,13,PAPER)
+  txt("国内满意度 +6，锁国体制延续。",358,404,12,DIM)
+  button("co1","坚持永恒",812,362,112,40,false,false,13)
+  txt("按 1 废除眼狩令 / 2 坚持永恒；抉择期间时间暂停。",640,472,12,DIM,1)
+ elif i==3:
+  heading("须弥抉择 · 虚空与禁忌知识")
+  card(340,176,600,96,"paper_card")
+  txt("关闭虚空 · 净化世界树",358,202,17,GOLD)
+  txt("深渊侵蚀立刻 -22%、重启证据 +1、深渊压力消除；失去虚空科研极速。",358,230,13,PAPER)
+  button("co0","关闭虚空",812,204,112,40,false,true,13)
+  card(340,286,600,96,"paper_soft")
+  txt("继续压榨虚空",358,312,17,GOLD)
+  txt("科研速度保持 ×1.55，但每日 +0.18% 深渊压力持续推高侵蚀。",358,340,13,PAPER)
+  button("co1","继续压榨",812,314,112,40,false,false,13)
+  txt("按 1 净化世界树 / 2 继续压榨；抉择期间时间暂停。",640,420,12,DIM,1)
+  txt("当前：论文 %d / 40 · 须弥深渊传送门已清：%s"%[int(s.papers),("是" if crises.shrine_abyss_cleared() else "否")],640,448,12,JADE,1)
+ elif i==4:
+  heading("枫丹抉择 · 原始胎海预言")
+  var okw=me.r[0]>=280.0 and s.crystals>=35
+  card(340,160,600,88,"paper_card")
+  txt("倾国治水 · 280 金 + 35 结晶",358,184,16,GOLD)
+  txt("堵住胎海裂隙，保住水神之心与水神神座。",358,208,13,PAPER)
+  button("co0","治水",812,184,112,38,false,okw,13)
+  card(340,256,600,88,"paper_soft")
+  txt("粉碎水神神座 · 归还古龙大权",358,280,16,GOLD)
+  txt("立刻解除危机、枫丹人口与满意度上升；失去水神之心，终局获 2 支潮汐龙裔亲卫。",358,302,12,PAPER)
+  button("co1","粉碎神座",812,280,112,38,false,false,13)
+  card(340,352,600,74,"paper_soft")
+  txt("暂缓决定",358,376,15,GOLD)
+  txt("保留当前局势，可稍后在「世界局势 → 枫丹」再选；超时沿海城镇人口减半。",358,398,11,DIM)
+  button("co2","暂缓",812,372,112,36,false,false,12)
+  txt("按 1 治水 / 2 粉碎神座 / 3 暂缓；抉择期间时间暂停。",640,450,12,DIM,1)
+  txt("当前：%d 金 / %d 结晶 · 水神之心归属：%s"%[int(me.r[0]),s.crystals,story.holder_name(story.holder(4))],640,474,12,JADE,1)
+
+func prep_brief_panel():
+ heading("诸神黄昏 · 备战总览")
+ paper_mode=true
+ txt("第 4 幕 · 文明终焉",336,164,15,GOLD,0,true)
+ txt("天理即将降临，前 3 幕的所有选择都将在此兑现。",336,186,12,DIM)
+ var rows_=[["联盟神心","%d / 7"%story.count_alliance()],["己方直接持有神心","%d / 7"%story.count_player()],["古龙印记","%d / 7"%story.dragon_count()],["已封印天钉","%d / 3"%mini(3,int(s.get("seals",0)))],["深渊侵蚀度","%d%%（%s）"%[roundi(story.abyss()),story.abyss_tier_name()]],["已化解危机国家","%d / 6"%crises.resolved_count()],["坎瑞亚记忆碎片","%d / 4"%int(s.get("memories",0))],["冒险悬赏完成","%d 次"%int(s.get("bounty_done",0))]]
+ for k in rows_.size():
+  var y=212+k*32
+  draw_style_box(ui["paper_soft"],Rect2(336,y,292,28))
+  txt(rows_[k][0],348,y+19,12,DIM)
+  txt(rows_[k][1],616,y+19,13,JADE,2)
+ txt("终局专属支援",648,164,15,GOLD,0,true)
+ var lines=crises.support_lines()
+ var extra=[]
+ if story.dragon_count()>=2:extra.append("古龙共鸣：对天理真伤 +%d%%"%roundi(story.dragon_bonus()*100.0))
+ if story.rebel_tier()>0:extra.append("反叛武装：%d 支重甲精锐"%story.rebel_tier())
+ var ally_n=s.n.slice(0,7).filter(func(a):return a.ally).size()
+ if ally_n>0:extra.append("文明联合先遣队：%d 国盟军随你参战"%ally_n)
+ var all_lines=[]
+ all_lines.append_array(lines)
+ all_lines.append_array(extra)
+ if all_lines.is_empty():all_lines=["暂无额外终局支援——孤军奋战。"]
+ for k in mini(8,all_lines.size()):
+  var y=188+k*29
+  card(648,y,304,25,"paper_soft")
+  txt(all_lines[k],658,y+17,11,PAPER)
+ var red=story.shield_reduction()
+ txt("虚假之天：当前屏障减伤 %d%%（联盟神心 %d/7 · 反叛 %d 档 · 古龙印记 %d）"%[roundi(red*100.0),story.count_alliance(),story.rebel_tier(),story.dragon_count()],336,480,12,JADE,0)
+ txt("点击下方按钮出征；进入第 4 幕后天理四执政将依次降临。",640,510,12,DIM,1)
+ button("prep_go","出征 · 迎接诸神黄昏",490,524,300,38,false,true,15)

@@ -111,9 +111,9 @@ func clockstr(t):
  var secs=maxi(0,ceili(t))
  return "%02d:%02d"%[secs/60,secs%60]
 
-func point(p):return (p-cam)*zoom+Vector2(640,334)
+func point(p):return (p-cam)*zoom+Vector2(640,334)+shake_vec
 
-func world(p):return ((p-Vector2(640,334))/zoom+cam).clamp(Vector2(6,6),SIZE-Vector2(6,6))
+func world(p):return ((p-Vector2(640,334)-shake_vec)/zoom+cam).clamp(Vector2(6,6),SIZE-Vector2(6,6))
 
 func ring(p,r,c):
  draw_arc(p,r,0,TAU,40,c,2.0)
@@ -350,8 +350,17 @@ func map_draw():
   if u.hp<u.maxhp:
    var bh=66 if (u.kind=="boss" and u.job==4) else (58 if u.kind=="boss" else (50 if hero else (48 if u.kind=="beast" else 40)))
    bar(p.x-18,p.y-bh*k,36,4,u.hp/u.maxhp,RED if enemy(u.f,s.who) else JADE)
+  if s.t-float(u.get("hurt_at",-99.0))<0.06 and not paused:
+   draw_circle(p-Vector2(0,16*k),13*k,Color(1,1,1,0.32))
+   ring(p-Vector2(0,16*k),13*k,Color(1,1,1,0.55))
   if mouse.distance_to(p-Vector2(0,9*k))<20:
    mouse_tip=NAMES[u.f]+" · "+(soldier_name(u) if u.kind=="army" else {"settler":"拓城队","ruler":"执政神","spirit":"水精灵","scholar":"学者","officer":u.tag,"beast":(["深渊斗士","深渊弓手","深渊投手"] if u.get("abyss",false) else ["丘丘人","丘丘人弓箭手","丘丘人投掷手"])[mini(u.job,2)],"boss":GODS[mini(u.job,4)],"envoy":"信使","cart":"迁居商队 · 16 人" if u.has("passengers") else "商队","hero":"旅者","folk":"难民","shade":"侵蚀者"}[u.kind])+"   生命 %d"%u.hp+("  "+battle.rank_name(u)+("·"+battle.elite_name(u.f) if u.get("elite",false) else "") if u.kind=="army" else "")+("   "+ELE[u.mark]+"附着 %ds"%ceili(u.aura_end-s.t) if u.mark>=0 else "")
+ if s.t<bounty_pin_until and bounty_pin!=Vector2.ZERO and not paused:
+  var bp=point(bounty_pin)
+  var pu=0.5+0.5*sin(time*6.0)
+  draw_arc(bp,22.0+6.0*pu,0,TAU,32,Color(1.0,0.82,0.45,0.85),2.5,true)
+  draw_arc(bp,32.0+8.0*pu,0,TAU,32,Color(1.0,0.82,0.45,0.35),1.5,true)
+  tag("悬赏目标",bp-Vector2(0,46),GOLD,13)
  combat_art()
 
 func soldier_name(u):
@@ -516,8 +525,15 @@ func combat_art():
   var p=point(z[0])-Vector2(0,32*zoom+21+age*30+21*z[4])
   if not Rect2(-60,40,1400,690).has_point(p):continue
   var alpha=clampf((1.35-age)*3,0,1)
-  box(p.x-23,p.y-11,46,22,Color(INK,.86*alpha))
-  txt(z[1],p.x,p.y,15,Color(colour(z[2]),alpha),1,true)
+  if z[1] in ["超载","绽放","碎冰","蒸发","熔化"]:
+   var bump=sin(clampf(age/0.28,0.0,1.0)*PI)*9.0
+   var bw=58.0+12.0*clampf(age/0.12,0.0,1.0)
+   box(p.x-bw*.5,p.y-13-bump,bw,27,Color(INK,.9*alpha))
+   draw_rect(Rect2(p.x-bw*.5,p.y-13-bump,bw,27),Color(colour(z[2]),.85*alpha),false,2.0)
+   txt(z[1],p.x,p.y-bump+1,19,Color(colour(z[2]),alpha),1,true)
+  else:
+   box(p.x-23,p.y-11,46,22,Color(INK,.86*alpha))
+   txt(z[1],p.x,p.y,15,Color(colour(z[2]),alpha),1,true)
  # Q 技能瞄准提示改由 aim_overlay() 在 HUD 之后绘制，避免被右侧按钮遮挡。
 
 func garrison(c):

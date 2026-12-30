@@ -35,7 +35,7 @@ func bind(game):
  defend=-1
  until=0
 func init(u):
- u.merge({level=1,defense=0,gear=[-1,-1,-1] if u.kind=="hero" or (u.kind=="army" and u.job==0) else [-1,-1,-1,-1],frost_slow=0.0,em=100 if u.kind in ["hero","ruler"] else 10,reaction_bonus=0.0,crystal_ready=0.0,aura_end=0.0,ice=0.0,immune_ice=0.0,ice_power=0.0,ice_owner=-1,slow=0.0,shield=0.0,shield_end=0.0,haste=0.0,blessing=0.0,flame=0.0,regen=0.0,insight=0.0,invul=0.0,ec=0.0,qc=0.0,active=0.0,return_to=u.p,cycle=0,life=0.0,assist=false,aim=-1,scan=0.0,aggro=-1,angry=0.0,working=false,kick=Vector2.ZERO,step_at=0.0,base_hp=u.maxhp,dash_cd=0.0,wither=0.0})
+ u.merge({level=1,defense=0,gear=[-1,-1,-1] if u.kind=="hero" or (u.kind=="army" and u.job==0) else [-1,-1,-1,-1],frost_slow=0.0,em=100 if u.kind in ["hero","ruler"] else 10,reaction_bonus=0.0,crystal_ready=0.0,aura_end=0.0,ice=0.0,immune_ice=0.0,ice_power=0.0,ice_owner=-1,slow=0.0,shield=0.0,shield_end=0.0,haste=0.0,blessing=0.0,flame=0.0,regen=0.0,insight=0.0,invul=0.0,ec=0.0,qc=0.0,active=0.0,return_to=u.p,cycle=0,life=0.0,assist=false,aim=-1,scan=0.0,aggro=-1,angry=0.0,working=false,kick=Vector2.ZERO,step_at=0.0,base_hp=u.maxhp,dash_cd=0.0,wither=0.0,water_next=0.0})
  if u.f==4 and g.s.who==4 and u.kind not in ["hero","folk","civilian"]:u.maxhp*=1.25
  if u.kind=="hero" and u.f==7:
   u.maxhp=630.0
@@ -90,6 +90,7 @@ func raw(u,v,damage,physical=false,reaction_hit=true):
  if not reaction_hit:
   var armor=g.wild.defense(v)
   if u.kind=="army" and u.get("elite",false) and u.f==4:armor*=0.88
+  if g.terrain(v.p)==8 and int(v.get("order",0))==0 and v.kind in ["army","hero"]:armor*=1.25
   damage*=100.0/(100.0+armor)
   if u.f==9 and v.gear[1]==5:damage*=.57
   if v.f==9 and u.gear[0]==4:damage*=1.48
@@ -151,7 +152,7 @@ func attach(u,v,e,propagate=true,swirl=true):
  match k:
   35:
    result="燃烧"
-   ongoing(u,v,35,3,1.2*scale)
+   ongoing(u,v,35,3,1.2*scale*(1.15 if g.terrain(v.p)==3 else 1.0))
   34:
    result="绽放"
    field(u,v.p,86,"seed",3,3,3.0*scale,3)
@@ -170,18 +171,19 @@ func attach(u,v,e,propagate=true,swirl=true):
    ongoing(u,v,24,3,1.2*scale)
   25:
    result="超载"
+   var ol=1.15 if g.terrain(v.p)==3 else 1.0
    effect(v.p,92,5,"超载",.63)
    for w in each(v.p,92,u.f):
-    if w.uid!=v.uid:raw(u,w,2.0*scale)
-   raw(u,v,2.0*scale)
+    if w.uid!=v.uid:raw(u,w,2.0*scale*ol)
+   raw(u,v,2.0*scale*ol)
   26:
    result="超导"
-   raw(u,v,1.5*scale)
+   raw(u,v,1.5*scale*(1.15 if g.terrain(v.p)==2 else 1.0))
   46:
    if frozen or v.immune_ice>s.t or (v.get("elite",false) and v.kind=="army" and v.f==6):
     result="寒滞"
     v.frost_slow=s.t+2.5
-    raw(u,v,1.1*scale)
+    raw(u,v,1.1*scale*(1.15 if g.terrain(v.p)==2 else 1.0))
    else:
     result="冻结"
     v.ice=s.t+5
@@ -192,7 +194,7 @@ func attach(u,v,e,propagate=true,swirl=true):
     v.aura_end=v.ice
   45,56:
    result="蒸发" if k==45 else "熔化"
-   raw(u,v,2.0*scale)
+   raw(u,v,2.0*scale*(1.15 if (k==45 and g.terrain(v.p)==3) or (k==56 and g.terrain(v.p)==2) else 1.0))
   2,4,5,6:
    result="扩散"
    raw(u,v,1.5*scale)
@@ -212,6 +214,7 @@ func attach(u,v,e,propagate=true,swirl=true):
   reaction(v.p,result,e)
   effect(v.p,36,e)
   s.reactions+=1
+  if u.f==s.who:g.crises.on_reaction()
   if u.uid==hero.uid or (u.f==s.who and u.p.distance_to(hero.p)<=220.0):chain_feedback()
 func dots():
  for i in range(s.dots.size()-1,-1,-1):
@@ -252,7 +255,7 @@ func areas():
     u.p=z.p
     u.dest=z.p
     g.rebuild_scan()
-   if z.kind in ["meteor","arrow","nova","leap"]:
+   if z.kind in ["meteor","arrow","nova","leap","sky"]:
     effect(z.p,z.r,z.e,"爆",.56)
    for v in each(z.p,z.r,z.f):
     if z.kind=="wind":v.slow=s.t+1.3
@@ -318,6 +321,7 @@ func normal(dir):
   e=[4,5,6,2,3,0,1][h.cycle%7]
   h.cycle+=1
  var damage=(53 if s.who==7 else 40)+s.relic*4+arm(h)+(26 if s.route==2 else 0)
+ if s.who==2:damage*=g.crises.raiden_mult(h)
  if h.gear[0] in g.WINDS:damage+=6*int(s.get("wf_rank",0))
  if s.t<=float(h.get("aura_expire",0.0)):damage*=1.0+float(h.get("atk_aura",0.0))
  if h.gear[0]==12:
@@ -358,7 +362,7 @@ func cast_e(dir):
   1:
    for v in each(p,178,f,true):ward(v,100,10)
    for v in each(p,99,f):deal(h,v,47,1)
-  2:field(h,p,151,"storm",8,.65,18,2)
+  2:field(h,p,151,"storm",8,.65,18.0*g.crises.raiden_mult(h),2)
   3:
    swing(dir,190,68,3,.44)
    for c in s.cities:
@@ -397,7 +401,8 @@ func cast_q(p):
    if h.skill>0:return false
    h.skill=.27
    h.attack_at=s.t
-   swing(h.p.direction_to(p),134,68,2,-.08)
+   swing(h.p.direction_to(p),134,68*(1.0+g.crises.handou_bonus())*g.crises.raiden_mult(h),2,-.08)
+   g.shake(3.0)
   elif f==5:
    if h.active>s.t+14.64:return false
    effect(h.p,75,5)
@@ -410,6 +415,7 @@ func cast_q(p):
  if f==5 and not g.roads.clear(h.p,p):return false
  h.qc=s.t+Q_CD[f]
  h.attack_at=s.t
+ g.shake(4.0)
  var r=RADIUS[f]
  match f:
   0:field(h,p,r,"wind",9,.5,15,0)
@@ -452,6 +458,14 @@ func second():
    u.hp=0
    continue
   if u.kind=="civilian":continue
+  # 地形 × 元素：站在浅水/河畔（terrain==4 或贴邻海域）每 3 秒自动附着 4 秒水元素。
+  if not u.has("species"):
+   if s.t>=float(u.get("water_next",0.0)):
+    u.water_next=s.t+3.0
+    if g.shallow_water(u.p):
+     if u.aura_end<=s.t or u.mark<0 or u.mark==4:
+      u.mark=4
+      u.aura_end=s.t+4.0
   if u.regen>s.t:heal(u,15)
   if s.who==0 and g.friend(u.f,0) and u.p.distance_squared_to(hero.p)<190*190:heal(u,5)
   if u.has("species"):continue
@@ -471,7 +485,7 @@ func second():
   if u.kind=="den" and s.t>=u.life:reinforce(u)
 
 func reinforce(d):
- if d.get("cave",false) or (d.abyss and not d.get("opened",false)) or d.get("surge",0)>0:return
+ if d.has("crisis") or d.get("cave",false) or (d.abyss and not d.get("opened",false)) or d.get("surge",0)>0:return
  var local=[]
  var outbound=0
  for v in s.units:
@@ -479,7 +493,7 @@ func reinforce(d):
   if v.order==6:outbound+=1
   elif not v.get("leashed",false) and v.p.distance_to(d.p)<=260:local.append(v)
   else:outbound+=1
- d.life=s.t+randf_range(18,32) if d.abyss else s.t+randf_range(26,45)
+ d.life=s.t+(randf_range(18,32) if d.abyss else randf_range(26,45))*[1.35,1.0,0.75][g.crises.difficulty()]
  if local.size()<5 and outbound==0:local.append(g.spawn_guard(d))
  if local.size()<5 or outbound>0 or not d.seen or not d.raider:return
  var c=g.closest(d.p,s.cities.filter(func(x):return x.f<8 and x.hp>0 and (d.abyss or x.idx>=7)))
@@ -781,7 +795,7 @@ func fight(u,dt):
  if army:
   dmg=army_damage(u)
  if u.kind=="ruler":
-  dmg=40
+  dmg=40*g.crises.raiden_mult(u)
   if v!=null and u.skill<=0:
    u.skill=12
    effect(u.p,108,u.f)
@@ -815,6 +829,7 @@ func army_damage(u):
  if g.terrain(u.p)==4:dmg*=.72
  if u.get("elite",false) and u.f==5 and u.hp<u.maxhp*0.5:dmg*=1.3
  if s.t<=float(u.get("aura_expire",0.0)):dmg*=1.0+float(u.get("atk_aura",0.0))
+ if u.get("ancient",false):dmg*=1.2
  return dmg
 
 
@@ -880,10 +895,13 @@ func tele(u,p,r,kind,dmg,ele,delay=1.2,extra={}):
  z.merge(extra,true)
  s.fields.append(z)
 
+func boss_wait(a,b):
+ return randf_range(a,b)*g.crises.diff_boss_cd_mul()
+
 func lord_skill(u):
  var nx=float(u.get("boss_next",0.0))
  if nx<=0.0:
-  u.boss_next=s.t+randf_range(3.0,5.0)
+  u.boss_next=s.t+boss_wait(3.0,5.0)
   return
  if s.t<nx:return
  var j=int(u.job)
@@ -892,7 +910,7 @@ func lord_skill(u):
   var arr=g.troops(s.who)
   if randf()<0.45 and not arr.is_empty():p=arr[randi()%arr.size()].p
   tele(u,p,95.0,"b_time",82.0,1)
-  u.boss_next=s.t+randf_range(8.5,11.5)
+  u.boss_next=s.t+boss_wait(8.5,11.5)
  elif j==1:
   var dir=u.p.direction_to(hero.p)
   var old=u.p
@@ -905,7 +923,7 @@ func lord_skill(u):
    g.rebuild_scan()
    tele(u,u.p,82.0,"b_space",68.0,2)
   else:tele(u,hero.p,88.0,"b_space",68.0,2)
-  u.boss_next=s.t+randf_range(8.0,10.5)
+  u.boss_next=s.t+boss_wait(8.0,10.5)
  elif j==2:
   tele(u,hero.p,78.0,"b_life",26.0,3)
   for k in 2:
@@ -913,11 +931,11 @@ func lord_skill(u):
    var sh=g.spawn(9,gp,"shade",k%2)
    sh.life=s.t+16.0
    sh.dest=hero.p
-  u.boss_next=s.t+randf_range(9.5,12.0)
+  u.boss_next=s.t+boss_wait(9.5,12.0)
  elif j==3:
   var dir=u.p.direction_to(hero.p)
   tele(u,(u.p+dir*132.0).clamp(Vector2(10,10),g.SIZE-Vector2(10,10)),128.0,"b_death",72.0,4,1.2,{"dir":dir})
-  u.boss_next=s.t+randf_range(8.0,10.5)
+  u.boss_next=s.t+boss_wait(8.0,10.5)
  else:
   if not u.get("phase2",false):
    if u.hp<=u.maxhp*0.5:
@@ -927,7 +945,7 @@ func lord_skill(u):
     u.boss_next=s.t+1.4
     return
    tele(u,hero.p,78.0,"b_cube",60.0,5)
-   u.boss_next=s.t+randf_range(8.0,10.0)
+   u.boss_next=s.t+boss_wait(8.0,10.0)
   else:
    var mode=int(u.get("boss_mode",0))
    if mode==0:
@@ -941,6 +959,7 @@ func lord_skill(u):
     u.boss_next=s.t+5.0
 
 func boss_field(z,u):
+ if g.player.p.distance_to(z.p)<900.0:g.shake(4.0)
  var hm=maxf(0.2,1.0-0.12*mini(3,int(s.get("seals",0))))
  match z.kind:
   "b_time":

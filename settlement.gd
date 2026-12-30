@@ -258,6 +258,8 @@ func refine(c,a):
   s.crystals+=1
 func vision(u):
  if u.f>=8 or u.vision or u.kind not in ["army","envoy","cart","scholar","settler","officer"]:return
+ if g.crises.no_awaken(u.f):return
+ if g.crises.no_awaken(u.f):return
  if s.t<u.roll:return
  u.roll=s.t+15
  var a=s.n[u.f]
@@ -266,6 +268,8 @@ func vision(u):
  var base_chance=.008+service+.014*a.tech[4]+minf(.08,(u.get("level",1)-1)*.018+u.xp*.001)+(.055 if battle else 0)+(.02 if u.morale>85 else 0)+(.018 if a.policy in [2,6] else 0)+u.fortune
  if u.get("elite",false):base_chance*=2.0
  u.chance=minf(.64 if u.get("elite",false) else .32,base_chance)
+ var am=g.crises.awaken_mult(u.f)
+ if am>1.0:u.chance=minf(.75,u.chance*am)
  # 愿望瞬间：残血守城或对抗执政/深渊时，神之眼觉醒概率 ×3（上限 75%）。
  var wish=false
  if u.hp<float(u.maxhp)*0.4:wish=true
