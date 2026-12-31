@@ -199,13 +199,13 @@ func _run():
 	var ha = add_army(scene, 4, true, 30); var hb = add_army(scene, 4, true, 50)
 	prog.sync_resonance()
 	check("双水「愈疗之水」判定", prog.resonance() == [4] and prog.res_has(4), str(prog.resonance()))
-	check("双水：生命上限 +25%（主角 1000→1250，士兵 180→225）", is_equal_approx(hero.maxhp, 1250.0) and is_equal_approx(ha.maxhp, 225.0), "hero=%.0f army=%.0f" % [hero.maxhp, ha.maxhp])
+	check("双水：生命上限 +25%（主角 2000→2500，士兵 180→225）", is_equal_approx(hero.maxhp, 2500.0) and is_equal_approx(ha.maxhp, 225.0), "hero=%.0f army=%.0f" % [hero.maxhp, ha.maxhp])
 	ha.hp = 50.0
 	battle.heal(ha, 40.0)
 	check("双水：治疗效果 +25%（40 → 50）", is_equal_approx(ha.hp, 100.0), "hp=%.1f" % ha.hp)
 	clear_team(scene)
 	prog.sync_resonance()
-	check("离开编队后双水生命上限加成立即还原", is_equal_approx(hero.maxhp, 1000.0) and not prog.res_has(4), "hero=%.0f res=%s" % [hero.maxhp, str(prog.resonance())])
+	check("离开编队后双水生命上限加成立即还原", is_equal_approx(hero.maxhp, 2000.0) and not prog.res_has(4), "hero=%.0f res=%s" % [hero.maxhp, str(prog.resonance())])
 	# 双火
 	clear_team(scene)
 	var fa = add_army(scene, 5, true, 30); var fb = add_army(scene, 5, true, 50)
@@ -344,12 +344,13 @@ func _run():
 	s = fresh(scene, 0)
 	prog = scene.progression; battle = scene.battle; hero = scene.player
 	hero.p = hero.p; hero.dest = hero.p
-	var cd1 = dummy(scene, 1000000.0, Vector2(98, 0))
-	cd1.p = hero.p + Vector2(98, 0)
+	# 整合路 A：普攻顺劈范围放宽 +25%（88→110px）；C1 再 +20%（→132px）。118px 目标仅 C1 后可命中。
+	var cd1 = dummy(scene, 1000000.0, Vector2(118, 0))
+	cd1.p = hero.p + Vector2(118, 0)
 	scene.rebuild_scan()
 	hero.fury = 0.0; hero.cd = 0.0
 	battle.normal(Vector2.RIGHT)
-	check("C1 前：88px 普攻范围打不到 98px 目标", is_equal_approx(cd1.hp, 1000000.0), "hp=%.0f" % cd1.hp)
+	check("C1 前：110px 普攻范围打不到 118px 目标", is_equal_approx(cd1.hp, 1000000.0), "hp=%.0f" % cd1.hp)
 	s.starlight = 100.0; s.constellation = 1
 	hero.cd = 0.0; hero.fury = 0.0
 	battle.normal(Vector2.RIGHT)

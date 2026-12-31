@@ -35,12 +35,78 @@ func bind(game):
  defend=-1
  until=0
 func init(u):
- u.merge({level=1,defense=0,gear=[-1,-1,-1] if u.kind=="hero" or (u.kind=="army" and u.job==0) else [-1,-1,-1,-1],frost_slow=0.0,em=100 if u.kind in ["hero","ruler"] else 10,reaction_bonus=0.0,crystal_ready=0.0,aura_end=0.0,ice=0.0,immune_ice=0.0,ice_power=0.0,ice_owner=-1,slow=0.0,shield=0.0,shield_end=0.0,haste=0.0,blessing=0.0,flame=0.0,regen=0.0,insight=0.0,invul=0.0,ec=0.0,qc=0.0,active=0.0,return_to=u.p,cycle=0,life=0.0,assist=false,aim=-1,scan=0.0,aggro=-1,angry=0.0,working=false,kick=Vector2.ZERO,step_at=0.0,base_hp=u.maxhp,dash_cd=0.0,wither=0.0,water_next=0.0,fury=0.0,dash_at=-99.0,res_hp=false})
+ u.merge({level=1,defense=0,gear=[-1,-1,-1] if u.kind=="hero" or (u.kind=="army" and u.job==0) else [-1,-1,-1,-1],frost_slow=0.0,em=100 if u.kind in ["hero","ruler"] else 10,reaction_bonus=0.0,crystal_ready=0.0,aura_end=0.0,ice=0.0,immune_ice=0.0,ice_power=0.0,ice_owner=-1,slow=0.0,shield=0.0,shield_end=0.0,haste=0.0,blessing=0.0,flame=0.0,regen=0.0,insight=0.0,invul=0.0,ec=0.0,qc=0.0,active=0.0,return_to=u.p,cycle=0,life=0.0,assist=false,aim=-1,scan=0.0,aggro=-1,angry=0.0,working=false,kick=Vector2.ZERO,step_at=0.0,base_hp=u.maxhp,dash_cd=0.0,wither=0.0,water_next=0.0,fury=0.0,dash_at=-99.0,cast_at=-99.0,res_hp=false})
+ # 领导者无双强化：主角初始生命上限 2000、七国执政神 2200（先定基础值，再结算枫丹 +25% 等阵营加成）。
+ if u.kind in ["hero","ruler"]:
+  u.maxhp=2000.0 if u.kind=="hero" else 2200.0
+  u.leader_tier=2
+  if not u.has("aegis_cd"):u.aegis_cd=0.0
  if u.f==4 and g.s.who==4 and u.kind not in ["hero","folk","civilian"]:u.maxhp*=1.25
- if u.kind=="hero" and u.f==7:
-  u.maxhp=630.0
-  u.em=210
+ # 科技兵员体质：跨海铁甲舰队（mil_6）+15%、燃素锻体仪式（u_nat_1）+25% 提高新训部队生命上限。
+ if u.kind=="army" and u.f>=0 and u.f<8 and g!=null and g.get("tech_tree")!=null and not g.s.is_empty():
+  var hm=g.tech_tree.unit_hp_mult(u.f)
+  if hm!=1.0:u.maxhp=float(u.maxhp)*hm
+ if u.kind=="hero" and u.f==7:u.em=210
  u.hp=u.maxhp
+
+# 旧档兼容：主角 / 执政神若仍为旧版 1000 血上限（或 630 的降临者），按当前血量比例平滑抬升至 2000 / 2200。
+# 已带有重生 / 共鸣等额外上限加成的旧单位按原加成比例放大，并在抬升后写入 leader_tier=2 防止重复结算。
+func ensure_leaders():
+ if g==null or g.s==null:return
+ var units=g.s.get("units",[])
+ for u in units:
+  if u.get("kind","") not in ["hero","ruler"]:continue
+  if u.get("hp",0.0)<=0.0:continue
+  if int(u.get("leader_tier",1))>=2:continue
+  var old_base=1000.0 if u.kind=="ruler" else (630.0 if int(u.get("f",0))==7 else 1000.0)
+  var new_base=2200.0 if u.kind=="ruler" else 2000.0
+  var old_max=maxf(1.0,float(u.get("maxhp",old_base)))
+  var ratio_old=clampf(old_max/old_base,0.5,2.5)
+  var new_max=roundf(new_base*maxf(1.0,ratio_old))
+  var hp_ratio=clampf(float(u.get("hp",old_max))/old_max,0.0,1.0)
+  u.maxhp=new_max
+  u.hp=clampf(roundf(new_max*hp_ratio),1.0,new_max)
+  u.base_hp=new_max
+  if not u.has("aegis_cd"):u.aegis_cd=0.0
+  u.leader_tier=2
+
+# 击杀续命：主角击杀任意敌方单位后立即回复 6% 最大生命并获得 40 点元素护盾（12 秒）。
+func kill_leech(hero_u):
+ if hero_u==null or hero_u.hp<=0:return
+ var heal=float(hero_u.maxhp)*0.06
+ hero_u.hp=minf(float(hero_u.maxhp),float(hero_u.hp)+heal)
+ ward(hero_u,40.0,12.0)
+ label(hero_u.p,"+%d"%ceili(heal),3)
+
+# 绝境神佑：主角血量跌破 25% 时爆发（冷却 45 秒）——
+# 立即获得 35% 最大生命元素护盾 + 1.2 秒无敌帧，并向四周 140px 释放本元素神威冲击波（击退并眩晕非 Boss 敌人 1.5 秒）。
+const AEGIS_CD=45.0
+const AEGIS_RADIUS=140.0
+func aegis_burst(u):
+ if u==null or u.hp<=0:return false
+ u.aegis_cd=s.t+AEGIS_CD
+ var el=int(u.get("element",-1))
+ if u.f>=0 and u.f<7:el=u.f
+ elif el<0:el=int(u.get("cycle",0))%7
+ ward(u,float(u.maxhp)*0.35,12.0)
+ u.invul=maxf(float(u.invul),s.t+1.2)
+ effect(u.p,AEGIS_RADIUS,el,"爆",.55)
+ effect(u.p,AEGIS_RADIUS*0.62,el,"波",.4)
+ label(u.p,"绝境神佑",el,true)
+ # 直接遍历全场单位（不依赖空间缓存），保证触发当帧即可击退 / 眩晕 140px 内的非 Boss 敌人。
+ for v in g.s.units:
+  if v.uid==u.uid or v.hp<=0 or v.get("asleep",false):continue
+  if not g.enemy(u.f,v.f) or v.p.distance_to(u.p)>AEGIS_RADIUS:continue
+  if v.kind=="boss":continue
+  v.stun=maxf(float(v.get("stun",0.0)),1.5)
+  var push=v.p-u.p
+  if push.length_squared()<1.0:push=Vector2.from_angle(float(v.uid)*1.7)
+  v.kick=push.normalized()*34.0
+  v.angry=0.0
+ hitstop_boss()
+ g.note("⚡ 神明威压爆发 · 击退群敌！",true,true,u.p)
+ g.hint("⚡ 神明威压爆发 · 击退群敌！")
+ return true
 
 func effect(p,r,e,kind="波",length=.36,other=Vector2.ZERO):
  if visuals.size()<180:visuals.append([p,r,e,kind,s.t,length,other])
@@ -49,9 +115,26 @@ func reaction(p,msg,e):
  var lane=0
  for z in reactions:
   if s.t-z[3]<.5 and z[0].distance_squared_to(p)<3600:lane+=1
- reactions.append([p,msg,e,s.t,lane%4])
-func label(p,msg,e):
- if labels.size()<140:labels.append([p+Vector2(randf_range(-12,12),-28),msg,e,s.t])
+ reactions.append([p,msg,e,s.t,lane%4,randf_range(-10,10)])
+ # 刚由同一元素反应结算出的近距伤害数字升级为金边大字（解决多段伤害重叠糊成一团）
+ _boost_reaction_labels(p)
+func _boost_reaction_labels(p):
+ for i in range(labels.size()-1,-1,-1):
+  var z=labels[i]
+  if s.t-float(z[3])>0.035:break
+  if absf(float(z[0].x)-p.x)<=32.0 and absf(float(z[0].y)+28.0-p.y)<=38.0:
+   z[5]=true
+   z[4]=randf_range(-14.0,14.0)
+   z[7]=randf_range(-4.0,1.0)
+func label(p,msg,e,strong=false):
+ var txt_=str(msg)
+ var big=strong or (txt_.is_valid_int() and int(txt_)>=80)
+ var entry=[p+Vector2(0,-28),txt_,e,s.t,randf_range(-13.0,13.0) if big else randf_range(-5.0,5.0),big,randf()*TAU,randf_range(-3.5,1.5)]
+ if labels.size()>=140:labels.pop_front()
+ labels.append(entry)
+func hitstop_boss():
+ if g!=null and g.has_method("request_hitstop"):g.request_hitstop(0.045)
+
 func each(p,r,f,ally=false):
  var arr=[]
  for v in g.in_range(p,r):
@@ -64,6 +147,8 @@ func ward(u,value,duration):
  if u.kind=="army" and u.get("elite",false) and u.f==1:value*=1.15
  # 编队共鸣 · 双岩：护盾强效 +25%
  if u.uid==hero.uid or (u.f==s.who and u.kind in ["army","officer"]):value*=g.progression.shield_mult(u)
+ # 璃月专属「群玉阁浮空工法」（u_liyue_3）：岩元素护盾厚度 +40%。
+ if u.f>=0 and u.f<8 and u.kind in ["hero","army","officer"]:value*=g.tech_tree.geo_shield_mult(u.f)
  if u.shield_end>s.t and u.shield>value:return
  u.shield=value
  u.shield_end=s.t+duration
@@ -91,7 +176,9 @@ func thaw(v):
  v.immune_ice=s.t+12
  reaction(v.p,"碎冰",6)
  effect(v.p,44,6)
+ g.request_hitstop(0.03)
  raw(source(v.ice_owner,v.ice_team),v,2.0*v.ice_power,false,true)
+ _boost_reaction_labels(v.p)
 func _icy(v):
  return v.ice>s.t or (int(v.get("mark",-1))==6 and float(v.get("aura_end",0.0))>s.t)
 func _dodge_credit(v):
@@ -251,8 +338,17 @@ func attach(u,v,e,propagate=true,swirl=true):
    attach(u,w,2,false,false)
  if result!="":
   reaction(v.p,result,e)
+  if result in ["超载","蒸发","熔化","碎冰"] and v.p.distance_to(hero.p)<=360.0:
+   g.request_hitstop(0.034 if result=="超载" else 0.028)
   effect(v.p,36,e)
   s.reactions+=1
+  # 尤里卡统计：按势力累计元素反应 / 雷系 / 火系 / 风系反应次数（reaction_5、reaction_30、ina_electro_20、nat_pyro_20、mond_anchor_3）。
+  if u.f>=0 and u.f<8:
+   var an=s.n[u.f]
+   an.stat_react=int(an.get("stat_react",0))+1
+   if result=="扩散":an.stat_anemo=int(an.get("stat_anemo",0))+1
+   if result in ["感电","超载","激化","超导"]:an.stat_electro=int(an.get("stat_electro",0))+1
+   if result in ["燃烧","超载","蒸发","熔化"]:an.stat_pyro=int(an.get("stat_pyro",0))+1
   # 圣遗物钩子：翠绿之影（扩散减抗）/ 如雷的盛怒（雷系反应缩 E 冷却）
   if result=="扩散" and u.uid==hero.uid:g.progression.on_hero_swirl(v)
   if result in ["感电","超载","激化","超导"]:g.progression.on_hero_thunder(u)
@@ -273,7 +369,10 @@ func dots():
   effect(v.p,19,5 if z.kind==35 else 2)
   if z.left<=0:s.dots.remove_at(i)
 func field(u,p,r,kind,duration,period,dmg,ele,qmult=1.0):
- s.fields.append({id=u.uid,f=u.f,p=p,from=u.p,r=r,kind=kind,start=s.t,stop=s.t+duration,at=s.t+period,gap=period,dmg=dmg,e=ele,q5=qmult})
+ # 兼容字典施法源（部分系统以 {id, f, p} 轻量字典传入）：缺 uid 时回退 id，缺 p 时以落点 / 原点代替。
+ var src_id=u.get("uid",u.get("id",-1)) if typeof(u)==TYPE_DICTIONARY else u.uid
+ var src_p=u.get("p",p) if typeof(u)==TYPE_DICTIONARY else u.p
+ s.fields.append({id=src_id,f=u.f,p=p,from=src_p,r=r,kind=kind,start=s.t,stop=s.t+duration,at=s.t+period,gap=period,dmg=dmg,e=ele,q5=qmult})
 func areas():
  for i in range(s.fields.size()-1,-1,-1):
   var z=s.fields[i]
@@ -349,12 +448,20 @@ func siege(u,p,r,dmg):
  for c in s.cities:
   if c.f<8 and g.enemy(u.f,c.f) and p.distance_to(c.p)<r+12:
    g.damage_city(c,u,dmg)
+# 割草顺劈：主角普攻对普通小怪（非精锐士兵）/ 普通野兽 / 巢穴伤害 ×1.6（Boss、执政、精锐与深渊精英保持原倍率）。
+func cleave_mult(v):
+ if v.kind=="den":return 1.6
+ if v.kind=="beast" and not v.get("abyss",false) and not v.get("elite",false) and str(v.get("species",""))!="machine":return 1.6
+ if v.kind=="army" and not v.get("elite",false):return 1.6
+ return 1.0
 func swing(dir,r,dmg,e,arc,is_normal=false):
  var p=hero.p
  effect(p,r,e if e>=0 else 7,"斩",.21,dir)
  for v in each(p,r,s.who):
   if p.direction_to(v.p).dot(dir)>=arc or p.distance_to(v.p)<15:
-   deal(hero,v,dmg,e)
+   var hit_dmg=dmg
+   if is_normal:hit_dmg*=cleave_mult(v)
+   deal(hero,v,hit_dmg,e)
    if is_normal:g.progression.on_normal_hit()
  siege(hero,p+dir*r*.58,r*.47,dmg*.25)
 func normal(dir):
@@ -406,7 +513,8 @@ func normal(dir):
     if not s.shots.is_empty():s.shots.back().normal_hit=true
    else:s.shots.append({id=h.uid,f=h.f,to=-1,city=false,p=h.p,origin=h.p,aim=h.p+dir*280,dmg=damage,e=e,bomb=false,age=0.0,travel=.54,height=50,normal_hit=true})
   return
- swing(dir,(108 if s.who==7 else 88)*prog.atk_range_mult(),damage,e,.22,true)
+ # 割草顺劈：主角普攻顺劈范围与扇角同时放宽 +25%（88/108 → ×1.25；半角 acos(0.22)≈77° → ≈97°，dot 阈值 0.22 → −0.115）。
+ swing(dir,(108 if s.who==7 else 88)*1.25*prog.atk_range_mult(),damage,e,-0.1153,true)
 func arm(u):return 28 if u.gear[0] in [11,12] else (23 if u.gear[0]==4 else (13 if u.gear[0]==0 else 0))
 
 func cast_e(dir):
@@ -416,6 +524,7 @@ func cast_e(dir):
  if h.ec>s.t or h.ice>s.t:return false
  h.ec=s.t+E_CD[f]*prog.skill_cd_mult()
  h.attack_at=s.t
+ h.cast_at=s.t
  var e3=prog.e_mult()
  var p=h.p
  effect(p,130,f)
@@ -482,7 +591,9 @@ func cast_q(p):
  if f==5 and not g.roads.clear(h.p,p):return false
  h.qc=s.t+Q_CD[f]*prog.skill_cd_mult()
  h.attack_at=s.t
+ h.cast_at=s.t
  g.shake(4.0)
+ g.request_hitstop(0.045)
  var r=RADIUS[f]
  match f:
   0:field(h,p,r,"wind",9,.5,15*q5,0)
@@ -895,8 +1006,11 @@ func army_damage(u):
  if u.vision:dmg*=1.25
  if u.food<=0:dmg*=.5
  if s.who==2 and u.f==2 and u.p.distance_squared_to(hero.p)<195*195:dmg*=1.3
- # 精钢锻造（mil_1）攻击 +12%；破阵军械（mil_3）伤害再 +18%。
- dmg*=g.tech_tree.atk_mult(u.f)*g.tech_tree.damage_mult(u.f)*(1.22 if u.f==5 else 1.0)
+ # 精钢锻造（mil_1）攻击 +12%；破阵军械（mil_3）伤害再 +18%；国策永久加成：部队攻击 / 精锐攻击。
+ dmg*=g.tech_tree.atk_mult(u.f)*g.tech_tree.damage_mult(u.f)*g.focus_tree.army_atk_mult(u.f)*(1.22 if u.f==5 else 1.0)
+ if u.f>=0 and u.f<8 and u.get("elite",false):
+  var ea=float(g.focus.mod("elite_atk",u.f))
+  if ea>0.0:dmg*=1.0+ea
  if g.terrain(u.p)==4:dmg*=.72
  if u.get("elite",false) and u.f==5 and u.hp<u.maxhp*0.5:dmg*=1.3
  if s.t<=float(u.get("aura_expire",0.0)):dmg*=1.0+float(u.get("atk_aura",0.0))
@@ -939,8 +1053,11 @@ func cast_burst():
   return false
  h.fury=0.0
  prog.start_burst()
+ # 尤里卡统计：释放天命共鸣次数（u_nat_1 nat_train_3）。
+ s.stat_burst=int(s.get("stat_burst",0))+1
  var e=prog.burst_element()
  h.attack_at=s.t
+ h.cast_at=s.t
  g.shake(3.0)
  effect(h.p,180.0,e,"爆",.55)
  # 范围元素冲击波
@@ -962,6 +1079,10 @@ func dash(dir):
  var from=h.p
  var to=(h.p+dir*75.0).clamp(Vector2(6,6),g.SIZE-Vector2(6,6))
  if g.roads.clear(h.p,to):h.p=to
+ if from.distance_to(h.p)>6.0:
+  # 视觉残影由 render_layer 在起点到终点间绘制 3 个 0.25 秒渐隐的青金/元素色分身。
+  g.dash_ghosts.append([from,h.p,g.time,s.who])
+  if g.dash_ghosts.size()>12:g.dash_ghosts.pop_front()
  h.dest=h.p
  h.walk=false
  h.stamina=100.0
@@ -988,6 +1109,9 @@ func check_rank(u):
  if int(u.get("level",1))>=5 and not u.get("elite",false):
   u.elite=true
   u.chance=float(u.get("chance",0.0))*2.0
+ # 纳塔专属「圣火古名刻录」（u_nat_2）：部队 Lv.3 即晋升精锐。
+ if int(u.get("level",1))>=3 and not u.get("elite",false) and u.f>=0 and u.f<8 and g!=null and g.get("tech_tree")!=null and g.tech_tree.elite_at_lv3(u.f):
+  u.elite=true
 
 func rank_name(u):
  var lv=int(u.get("level",1))
@@ -998,6 +1122,8 @@ func elite_desc(f):
  return ["移速+15%且脱战回复生命","减伤+15%，护盾效果+15%","攻速+18%","元素精通+60","射程+20%，破甲+12%","低血时伤害+30%","免疫冻结，减伤+15%","对荒野/天理伤害+20%"][clampi(int(f),0,7)]
 
 func tele(u,p,r,kind,dmg,ele,delay=1.2,extra={}):
+ # 敌方 Boss 释放红圈预警大招：同步写入施法时间戳，驱动浮空施法与符文爆发姿态。
+ u.cast_at=s.t
  var z={id=u.uid,f=u.f,p=p,from=u.p,r=r,kind=kind,start=s.t,stop=s.t+delay,at=s.t+delay,gap=99999.0,dmg=dmg,e=ele}
  z.merge(extra,true)
  s.fields.append(z)

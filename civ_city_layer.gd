@@ -473,6 +473,7 @@ func _civ_builds(c):
    if why=="" and c.build[4]+pending(c,4)>=5:why="建筑已达 5 级上限"
   var blocked=why!=""
   var hov=rr.has_point(mouse)
+  if hov:hover_build_kind=k
   var state="brow"
   var bg=Color("071b24b8")
   var bd=Color("ffffff14")

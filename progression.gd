@@ -288,7 +288,11 @@ func add_fury(n, reason=""):
  var h=g.player
  if h.hp<=0:return
  var had=fury()
- h.fury=clampf(had+float(n),0.0,100.0)
+ # 战意获取修正：科技（全民皆兵 / 神座共鸣 / 自由之翼 / 不灭圣火 / 天外归客）与国策 fury 相乘。
+ var gain_mult=1.0
+ if g.get("tech_tree")!=null:gain_mult*=g.tech_tree.fury_mult(g.s.who)
+ if g.get("focus_tree")!=null:gain_mult*=g.focus_tree.mod("fury",g.s.who)
+ h.fury=clampf(had+float(n)*gain_mult,0.0,100.0)
  if had<100.0 and h.fury>=99.999:
   g.hint("元素战意已满 · 按 R 释放「天命共鸣 · 全军总攻」")
   g.note("元素战意满溢 · 天命共鸣已就绪（R）",false,true,h.p)
@@ -416,10 +420,18 @@ func speed_bonus(u):
  return m
 
 func attack_interval_mult(u):
- return 0.8 if in_aura(u) else 1.0
+ var m=0.8 if in_aura(u) else 1.0
+ # 稻妻专属「天守御前刀术」（u_ina_3）：主角与精锐部队攻击速度 +25%。
+ if g.get("tech_tree")!=null and u!=null and (u.kind=="hero" or u.get("elite",false)):
+  m/=g.tech_tree.attack_speed_mult(u.f)
+ return maxf(0.25,m)
 
 func skill_cd_mult():
- return 0.9 if res_has(0) else 1.0
+ # 技能冷却修正：双风共鸣 0.9 × 科技（神座共鸣 / 永恒雷光）× 国策 cooldown。
+ var m=0.9 if res_has(0) else 1.0
+ if g.get("tech_tree")!=null:m*=g.tech_tree.cooldown_mult(g.s.who)
+ if g.get("focus_tree")!=null:m*=g.focus_tree.mod("cooldown",g.s.who)
+ return maxf(0.35,m)
 
 func shield_mult(u):
  return 1.25 if (res_has(1) and in_team(u)) else 1.0
@@ -485,7 +497,11 @@ func start_wonder(c):
  if g.work_used(c)+1>g.capacity(c):
   g.hint("施工名额已满，等待现有工程完成")
   return false
- if not g.pay(s.who,WONDER_COST):return false
+ # 奇观费用：金融票号（agri_6）/ 天工奇观总纲（ind_7）/ 群玉阁浮空工法（u_liyue_3）与国策 build_cost 修正。
+ var cost_mult=g.tech_tree.wonder_cost_mult(s.who)*g.focus.mod("build_cost",s.who)
+ var cost=[]
+ for v in WONDER_COST:cost.append(roundi(float(v)*cost_mult))
+ if not g.pay(s.who,cost):return false
  g.reconcile(s.who)
  c.works.append({kind=WONDER_KIND,site=-1,cost=1,time=WONDER_TIME,total=WONDER_TIME,hold=false,urgent=false})
  g.sync_work(c)
@@ -504,6 +520,10 @@ func complete_wonder(c):
  g.note("首都奇观落成 · %s（%s）"%[wonder_name(i),wonder_desc(i)],true,true,c.p if c!=null else g.player.p)
  g.hint("奇观落成："+wonder_name(i))
  g.chime(1)
+ # 尤里卡：建成任意 1 座首都奇观 → 天工奇观总纲（wonder_1）；璃月专属 → 群玉阁浮空工法（liyue_wonder_1）。
+ if g.get("tech_tree")!=null:
+  g.tech_tree.trigger_eureka(i,"wonder_1")
+  if i==1:g.tech_tree.trigger_eureka(1,"liyue_wonder_1")
 
 func wonder_research_mult(f):
  return 1.4 if (int(f)==int(g.s.who) and wonder_active(3)) else 1.0
@@ -708,10 +728,71 @@ func _relocate_ley(z):
  if p==Vector2.ZERO:p=g.wild.random_land(g.player.p,900.0,2400.0,300.0,avoid)
  if p!=Vector2.ZERO:z.p=p
 
+# ============================ 神明威压：被群敌围困时的神性压制 ============================
+# 当主角 160px 内被至少 AWE_NEED 个敌对单位近身包围时触发：
+# 受到的所有敌方伤害大幅减免、缓慢回复生命，并周期性震退并震慑周围敌人。
+# 科技「神威禁军」与国策「军事与神明翼」可进一步强化减伤。
+const AWE_RADIUS=165.0
+const AWE_NEED=8
+const AWE_CD=2.2
+const AWE_PULSE_RADIUS=190.0
+
+func awe_count():
+ var h=g.player
+ var n=0
+ for v in g.around(h.p):
+  if v.uid==h.uid or v.hp<=0:continue
+  if v.kind not in ["beast","shade","army","boss"]:continue
+  if not g.enemy(v.f,g.s.who):continue
+  if v.p.distance_squared_to(h.p)<=AWE_RADIUS*AWE_RADIUS:n+=1
+ return n
+
+func awe_active():
+ var h=g.player
+ if h.hp<=0 or h.get("asleep",false):return false
+ return awe_count()>=AWE_NEED
+
+func awe_damage_mult():
+ # 基础承受 22% 伤害；神威禁军 + 国策威压加成继续降低（下限 8%）。
+ var cut=0.22
+ var bonus=0.0
+ if g.get("focus_tree")!=null:bonus+=g.focus_tree.awe_bonus(g.s.who)
+ if g.get("tech_tree")!=null:bonus+=g.tech_tree.awe_bonus(g.s.who)
+ cut-=minf(0.14,bonus*0.7)
+ return maxf(0.08,cut)
+
+func awe_tick(dt):
+ var s=g.s
+ if s.get("won","")!="":return
+ var h=g.player
+ if h.hp<=0:return
+ var n=awe_count()
+ if n<AWE_NEED:return
+ s.awe_until=s.t+0.45
+ s.awe_close=n
+ # 神明威压下的缓慢自愈：每帧微量回血，保证被围殴时仍能稳住血线。
+ if h.hp<h.maxhp:g.battle.heal(h,(2.0+h.maxhp*0.03)*dt)
+ if s.t>=float(s.get("awe_shock_at",0.0)):
+  s.awe_shock_at=s.t+AWE_CD
+  s.awe_pulses=int(s.get("awe_pulses",0))+1
+  var ele=hero_nation_element()
+  g.battle.effect(h.p,AWE_PULSE_RADIUS,ele,"爆",.5)
+  g.battle.label(h.p+Vector2(0,-46.0),"神明威压",ele,true)
+  g.shake(2.2)
+  for v in g.battle.each(h.p,AWE_PULSE_RADIUS,s.who):
+   v.stun=maxf(float(v.get("stun",0.0)),1.15)
+   var push=v.p-h.p
+   if push.length_squared()<1.0:push=Vector2.from_angle(float(v.uid)*1.7)
+   v.kick=push.normalized()*9.0
+   if v.get("species",null)==null:
+    v.attack_at=s.t
+    v.aim=-1
+
 # ============================ 周期驱动 ============================
 func tick(dt):
  var s=g.s
  if s.get("won","")!="":return
+ awe_tick(dt)
  if s.t>=float(s.get("prog_scan",0.0)):
   s.prog_scan=s.t+0.2
   ley_scan()

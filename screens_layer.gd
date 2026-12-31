@@ -143,13 +143,58 @@ func tax_row(y,x0=130):
   button("tax"+str(j),TAX[j],x,y,200,40,me.tax==j)
   inspect_number(Rect2(x,y,200,40),TAX[j]+"  ·  全国生效",["每人每日 %.1f 金"%trade.TAX[j],["每天满意度 +2","满意度不变","每天满意度 −3"][j]])
 
+# ============================ 深色插画风抽屉共用小件（维多利亚 3 装帧） ============================
+# 深青鎏金抽屉底板：外框鎏金 + 深青竖向渐变 + 黄铜四角；返回可绘制内区。
+func _ornate_canvas(rect):
+ paper_mode=false
+ dpanel(rect,Color("081b26"),Color("d7ae6280"),8,1.2,10,Color(0,0,0,0.46),Vector2(0,4))
+ var inner=rect.grow(-5.0)
+ dgrad_v(inner,Color("0a2230"),Color("0c2a38"))
+ draw_rect(inner,Color(0.85,0.68,0.40,0.28),false,1.0)
+ draw_ornate_corners(rect,Color("d7ae62c8"),10.0)
+ return inner
+
+# 面板左上角徽记：深色圆底 + 金环 + sigil 图标 + 可选标题。
+func _panel_crest(rect,sigil_idx,tint=Color("123845"),title=""):
+ var c=Vector2(rect.position.x+22.0,rect.position.y+1.0)
+ draw_circle(c,13.0,Color("081b26"))
+ draw_circle(c,11.5,tint)
+ draw_arc(c,13.0,0,TAU,22,Color("e0ba6c"),1.6,true)
+ sigil(sigil_idx,c.x,c.y,17)
+ if title!="":dtxt(title,rect.position.x+42.0,rect.position.y-7.5,13.0,Color("fff0cc"),0,true)
+
+# 彩色好感双极刻度条（-100 .. +100）：中点为零，正为翡翠 / 负为绯红，菱形指针。
+func _diplo_affinity_gauge(x0,x1,y,val):
+ var w=x1-x0
+ var mid=x0+w*.5
+ dpanel(Rect2(x0,y,w,10.0),Color(0.02,0.055,0.08,0.96),Color(0.85,0.68,0.40,0.44),5,1.0)
+ draw_rect(Rect2(x0+1.5,y+1.5,w*.5-3.0,7.0),Color(0.85,0.32,0.28,0.16))
+ draw_rect(Rect2(mid+1.5,y+1.5,w*.5-3.0,7.0),Color(0.36,0.85,0.72,0.14))
+ for k in range(-4,5):
+  if k==0:continue
+  var tx=mid+w*.5*float(k)/4.0
+  var major=(k%2==0)
+  draw_line(Vector2(tx,y+(1.0 if major else 3.0)),Vector2(tx,y+9.0),Color(0.90,0.82,0.65,0.30 if major else 0.16),1.0)
+ draw_line(Vector2(mid,y+0.5),Vector2(mid,y+9.5),Color("ffe3a3"),1.6)
+ var v=clampf(float(val),-100.0,100.0)
+ var px=mid+w*.5*v/100.0
+ if absf(v)>=1.0:
+  var fa=clampf(absf(v)/100.0,0.0,1.0)
+  if v>=0.0:dgrad_h(Rect2(mid+1.0,y+2.0,maxf(2.0,(w*.5-1.0)*fa),6.0),Color("2fae90"),Color("8ff5dc"))
+  else:dgrad_h(Rect2(px,y+2.0,maxf(2.0,mid-px-1.0),6.0),Color("ff8a76"),Color("c2413a"))
+ var pc=Color("7ff0d6") if v>=0.0 else Color("ff9c8a")
+ draw_circle(Vector2(px,y+5.0),6.0,Color(pc.r,pc.g,pc.b,0.24))
+ mark(px,y+5.0,Color("fff6e0"),4.6)
+ mark(px,y+5.0,pc,3.0)
+ dtxt("-100",x0,y+11.5,8.0,Color("7f97a3"))
+ dtxt("0",mid,y+11.5,8.0,Color("c9b98f"),1)
+ dtxt("+100",x1,y+11.5,8.0,Color("7f97a3"),2)
+
 func diplomacy():
- var i=nation
+ var i=clampi(nation,0,6)
  var a=s.n[i]
  drawer_frame(DRAWER_NARROW,"七国外交   /   文明联合",12)
- drawer_sheet(DRAWER_NARROW)
- for j in 7:button("v:partner:"+str(j),NAMES[j],130+j*90,114,84,32,i==j)
- for j in 7:draw_circle(Vector2(130+j*90+13,130),3.0,colour(j))
+ _ornate_canvas(Rect2(118,110,648,592))
  var own=i==s.who
  var state="中立"
  if own:state="本国"
@@ -159,129 +204,213 @@ func diplomacy():
  elif s.cooldown.get(pair(i,s.who),0)>s.t:state="停战 · %d 天"%ceili((s.cooldown[pair(i,s.who)]-s.t)/DAY)
  elif friend(i,s.who):state="同盟 · %d 天"%ceili((s.pacts.get(pair(i,s.who),s.t)-s.t)/DAY)
  elif a.trade:state="通商"
- draw_style_box(ui["paper_card"],Rect2(130,156,624,58))
- txt(NAMES[i],146,186,18,RED if war(i,s.who) else colour(i))
- var nw=font.get_string_size(NAMES[i],HORIZONTAL_ALIGNMENT_LEFT,-1,18).x
  var stc=RED if war(i,s.who) else (JADE if (a.ally or friend(i,s.who) or a.trade) else DIM)
- pill(state,146+nw+10,185,stc,12,0)
- txt("好感 %+d   威胁 %d"%[affinity(i),s.threat],738,178,13,GOLD,2)
- bar(462,199,276,5,clampf((affinity(i)+100)/200.0,0,1),JADE if affinity(i)>=0 else RED)
- txt(TRAIT[i],132,226,13,DIM)
- for j in 3:button("v:diptab:"+str(j),["邦交与情报","通商与商队","战争与同盟"][j],130+j*170,244,160,34,sub==j,false,14)
+ # ===== 顶部 7 国页签：每格加对应国色小徽条 =====
+ for j in 7:
+  var tx=130.0+float(j)*89.0
+  var tr=Rect2(tx,116,85,36)
+  var sel=j==i
+  var hov=tr.has_point(mouse)
+  hot.append([tr,"v:partner:"+str(j)])
+  var jc=colour(j)
+  if sel:
+   dpanel(tr,Color(jc.r*0.20,jc.g*0.20,jc.b*0.20,0.98),Color("ffe09a"),6,1.5,5,Color(jc.r,jc.g,jc.b,0.24),Vector2(0,1))
+  else:
+   dpanel(tr,Color("143342") if hov else Color("0d2431"),Color("e0ba6c") if hov else Color(0.85,0.68,0.40,0.42),6,1.0)
+  draw_rect(Rect2(tx+6.0,116.0,73.0,3.0),Color(jc.r,jc.g,jc.b,0.95 if sel else 0.62))
+  if homes(j).is_empty():draw_rect(Rect2(tx+3.0,120.5,79.0,29.0),Color(0,0,0,0.36))
+  dtxt(NAMES[j],tx+42.5,125.5,12.0 if sel else 11.5,Color("fff2d8") if sel else (Color("d7c7a5") if not homes(j).is_empty() else Color("7c8f9c")),1,sel)
+  if sel:mark(tx+42.5,149.0,Color("ffe09a"),3.0)
+ # ===== 108px 国君会晤插画横幅：垂挂丝绸国旗 + 执政神全身立绘 + 宫殿剪影 + 关系/好感/神之心 =====
+ var br=Rect2(130,152,624,108)
+ draw_hero_banner_header(br,i,NAMES[i],str(TRAIT[i]))
+ # 右上：关系状态大胶囊
+ dchip(state,br.end.x-16.0,br.position.y+23.0,stc,12.5,2,war(i,s.who),Color("fff6e6") if war(i,s.who) else stc.lightened(0.45))
+ # 右侧：神之心归属小徽章
+ var h=story.holder(i)
+ var gtxt="神之心："
+ var gcol=Color("ffd27a")
+ if story.dragon_returned(i):gtxt="神之心：已归还古龙";gcol=Color("77e5c7")
+ elif h==s.who:gtxt="神之心：己方持有";gcol=Color("ffd27a")
+ elif h==9:gtxt="神之心：失落";gcol=Color("e0605a")
+ elif h==i:gtxt="神之心：本国持有";gcol=colour(i).lightened(0.2)
+ elif h>=0 and h<7:gtxt="神之心："+NAMES[h]+"持有";gcol=Color("b7c9d2")
+ else:gtxt="神之心："+str(story.holder_name(h));gcol=Color("b7c9d2")
+ dchip(gtxt,br.end.x-16.0,br.position.y+47.0,gcol,9.5,2,false,gcol.lightened(0.28))
+ # 好感数值 + 双极刻度条
+ dtxt("好感 %+d  ·  威胁 %d"%[affinity(i),s.threat],br.position.x+470.0,br.position.y+66.0,9.5,Color("ffe6b0"),2)
+ _diplo_affinity_gauge(br.position.x+168.0,br.position.x+470.0,br.position.y+80.0,affinity(i))
+ # ===== 三大分区页签 =====
+ for j in 3:button("v:diptab:"+str(j),["邦交与情报","通商与商队","战争与同盟"][j],130.0+float(j)*210.0,264,200,30,sub==j,false,13)
  if own or homes(i).is_empty():
-  txt("请选择仍然独立的其他国家。" if own else "该国已覆灭，无法进行外交。",442,360,17,DIM,1)
+  var er=Rect2(130,308,624,274)
+  dpanel(er,Color("0b2230"),Color(0.85,0.68,0.40,0.50),8,1.0)
+  draw_ornate_corners(er,Color("d7ae62a8"),9.0)
+  draw_silk_banner(148,342,56,92,i)
+  dtxt("请选择仍然独立的其他国家。" if own else "该国已覆灭，无法进行外交。",460,418,16.5,Color("ffe6b0"),1,true)
+  dtxt("可在上方 7 国页签切换会晤对象；已覆灭国家不再派出使团。" if own else "其神之心归属与领土变化已记入世界局势。",460,448,11.5,Color("a9c4d0"),1)
+  paper_mode=false
   return
+ var p=Rect2(130,308,624,274)
+ dpanel(p,Color("0b2230"),Color(0.85,0.68,0.40,0.52),8,1.0,6,Color(0,0,0,0.3),Vector2(0,2))
+ draw_ornate_corners(p,Color("d7ae62a8"),9.0)
  if sub==0:
+  _panel_crest(p,11,Color("123845"),"邦交使团")
   var cool=ceili(maxf(0,s.n[i].get("amity_cd",0)-s.t)/DAY)
-  button("v:amity","派使交好  ·  20 金",130,294,142,36)
-  button("v:gift","赠礼  ·  25 金",282,294,128,36)
-  button("v:warn","递送示警",420,294,142,36)
-  button("v:trade_pact","申请通商",572,294,182,36)
-  button("v:ally","邀请联合（文明联合）",130,338,244,34,false,affinity(i)>=30 and not s.n[i].ally)
-  button("v:treaty","邀请军事同盟",384,338,204,34,false,affinity(i)>=30 and not friend(i,s.who))
-  inspect_number(Rect2(130,294,142,36),"派使交好 · 20 金",["抵达后好感 +10（该项上限 20，10 天一次）。",("冷却中：%d 天后可再派"%cool) if cool>0 else "当前可派遣。"])
-  inspect_number(Rect2(282,294,128,36),"赠礼 · 25 金",["抵达后好感 +10，可突破 20 上限。"])
-  inspect_number(Rect2(420,294,142,36),"递送示警",["使团抵达后按证据提升好感（+6~+12，上限 25）。","与交好、赠礼互不占用冷却。"])
-  inspect_number(Rect2(572,294,182,36),"申请通商",["好感 ≥ 10 时对方才会同意通商。"])
-  inspect_number(Rect2(130,338,244,34),"邀请联合 · 文明联合",["好感 ≥ 30 时加入文明联合，与盟友共同进退。"])
-  inspect_number(Rect2(384,338,204,34),"邀请军事同盟",["好感 ≥ 30 签订 30 天军事同盟，双方共享补给。"])
-  txt("交好：+10 上限20且10天一次；赠礼：+10可破上限；联合/军事同盟需好感≥30。"+(("  交好冷却 %d 天"%cool) if cool>0 else ""),132,388,12,DIM)
-  txt("秘密离间   /   选择与"+NAMES[i]+"疏远的一方",132,414,14,GOLD)
+  button("v:amity","派使交好  ·  20 金",146,340,146,34)
+  button("v:gift","赠礼  ·  25 金",300,340,130,34)
+  button("v:warn","递送示警",438,340,140,34)
+  button("v:trade_pact","申请通商",586,340,152,34)
+  inspect_number(Rect2(146,340,146,34),"派使交好 · 20 金",["抵达后好感 +10（该项上限 20，10 天一次）。",("冷却中：%d 天后可再派"%cool) if cool>0 else "当前可派遣。"])
+  inspect_number(Rect2(300,340,130,34),"赠礼 · 25 金",["抵达后好感 +10，可突破 20 上限。"])
+  inspect_number(Rect2(438,340,140,34),"递送示警",["使团抵达后按证据提升好感（+6~+12，上限 25）。","与交好、赠礼互不占用冷却。"])
+  inspect_number(Rect2(586,340,152,34),"申请通商",["好感 ≥ 10 时对方才会同意通商。"])
+  button("v:ally","邀请联合（文明联合）",146,382,240,34,false,affinity(i)>=30 and not s.n[i].ally)
+  button("v:treaty","邀请军事同盟",396,382,200,34,false,affinity(i)>=30 and not friend(i,s.who))
+  inspect_number(Rect2(146,382,240,34),"邀请联合 · 文明联合",["好感 ≥ 30 时加入文明联合，与盟友共同进退。"])
+  inspect_number(Rect2(396,382,200,34),"邀请军事同盟",["好感 ≥ 30 签订 30 天军事同盟，双方共享补给。"])
+  dtxt("交好：+10 上限20且10天一次；赠礼：+10可破上限；联合/军事同盟需好感≥30。"+(("  交好冷却 %d 天"%cool) if cool>0 else ""),148,426,10.0,Color("a9c4d0"))
+  ddivider(146,738,442,Color("d7ae6270"),true)
+  dtxt("秘密离间   /   选择与"+NAMES[i]+"疏远的一方",148,450,12.5,Color("ffd480"),0,true)
   var pos=0
   for j in 8:
    if j==i or (j!=s.who and homes(j).is_empty()):continue
-   button("v:other:"+str(j),NAMES[j],130+pos*86,432,82,28,j==partner_id,false,13)
+   button("v:other:"+str(j),NAMES[j],146.0+float(pos)*75.0,472,68,28,j==partner_id,false,11.5)
    pos+=1
-  txt("两国好感 %+d    秘密行动 35 金：使者抵达后两国好感 −15"%bond(i,partner_id),132,478,13,PAPER)
-  button("v:plot","秘密行动  ·  35 金",550,464,204,32)
+  dtxt("两国好感 %+d    秘密行动 35 金：使者抵达后两国好感 −15"%bond(i,partner_id),148,512,10.8,Color("e8dcc4"))
+  button("v:plot","秘密行动  ·  35 金",580,520,164,32)
   var travelling=[]
   for u in s.units:
    if u.hp>0 and u.f==s.who and u.kind=="envoy" and u.target==i and not u.back:travelling.append(u.mission)
-  txt("在途使者   "+("、".join(travelling.slice(0,6)) if travelling.size() else "无"),132,510,13,JADE)
+  dtxt("在途使者   "+("、".join(travelling.slice(0,6)) if travelling.size() else "无"),148,554,10.8,JADE)
  elif sub==1:
-  txt("通商状态："+("已通商，可派遣贸易货车" if s.n[i].trade else "未通商（好感≥10 可申请）"),132,292,15,PAPER)
-  txt("申请通商需使者抵达；好感不足 10 会被拒绝。",132,318,13,DIM)
+  _panel_crest(p,12,Color("3a2c16"),"通商与商队")
+  # 背景插画：HD 商队马车 + 海船（淡入）
+  dsheet("props_hd",PROPS_HD_TEX,4,2,2,Rect2(600,334,112,112),Color(1,1,1,0.28))
+  dsheet("props_hd",PROPS_HD_TEX,4,2,4,Rect2(506,394,92,92),Color(1,1,1,0.18))
+  dtxt("通商状态："+("已通商，可派遣贸易货车" if s.n[i].trade else "未通商（好感≥10 可申请）"),148,342,14.0,Color("fff2d8"),0,true)
+  dtxt("申请通商需使者抵达；好感不足 10 会被拒绝。",148,368,11.5,Color("a9c4d0"))
   for g in range(1,4):
-   button("v:cart:"+str(g),"出售 20 "+GOODS[g]+"   +%d 金"%price(i,g),130+(g-1)*210,344,200,38)
-  txt("委托货车单次往返，不占商人名额；货款返程后入账，遭截击将丢失财物。",132,402,13,DIM)
-  txt("商队送达可提升对方好感（每次 +8，上限 20）。",132,426,13,DIM)
-  txt("在途使者   "+("、".join(s.units.filter(func(u):return u.hp>0 and u.f==s.who and u.kind=="envoy" and u.target==i and not u.back).map(func(u):return u.mission).slice(0,6)) if s.units.any(func(u):return u.hp>0 and u.f==s.who and u.kind=="envoy" and u.target==i and not u.back) else "无"),132,464,13,JADE)
+   button("v:cart:"+str(g),"出售 20 "+GOODS[g]+"   +%d 金"%price(i,g),146.0+float(g-1)*196.0,394,190,38)
+  dtxt("委托货车单次往返，不占商人名额；货款返程后入账，遭截击将丢失财物。",148,452,11.5,Color("a9c4d0"))
+  dtxt("商队送达可提升对方好感（每次 +8，上限 20）。",148,476,11.5,Color("a9c4d0"))
+  ddivider(146,738,496,Color("d7ae6270"))
+  var tv=[]
+  for u in s.units:
+   if u.hp>0 and u.f==s.who and u.kind=="envoy" and u.target==i and not u.back:tv.append(u.mission)
+  dtxt("在途使者   "+("、".join(tv.slice(0,6)) if tv.size() else "无"),148,514,11.5,JADE)
+  dtxt("提示：可在外交「战争与同盟 → 求购神之心」向该国购买神之心（360 金）。",148,542,10.5,Color("8aa3af"))
  elif sub==2:
+  _panel_crest(p,13,Color("3a1a1a"),"战争与同盟")
   var fighting=war(i,s.who)
   if decision!="":
-   txt("投降将立即赔付 %d 金，保留领土并停战 30 天。"%maxi(0,floori(me.r[0]*.25)) if decision=="投降" else "向"+NAMES[i]+"宣战后立即进入战争，国际威胁增加 6。",442,310,16,GOLD,1)
-   button("v:undo","取消",336,354,204,44)
-   button("v:confirm","确认"+decision,552,354,200,44,false,true)
+   dtxt("投降将立即赔付 %d 金，保留领土并停战 30 天。"%maxi(0,floori(me.r[0]*.25)) if decision=="投降" else "向"+NAMES[i]+"宣战后立即进入战争，国际威胁增加 6。",442,352,14.0,Color("ffe6b0"),1,true)
+   button("v:undo","取消",336,398,204,44)
+   button("v:confirm","确认"+decision,552,398,200,44,false,true)
   elif fighting:
-   txt("交战中：议和需使者安全抵达（停战 20 天）；投降立即生效。",132,300,15,PAPER)
-   button("v:peace","派遣议和使者",130,340,304,45,false,true)
-   button("v:yield","投降",450,340,304,45)
+   dtxt("交战中：议和需使者安全抵达（停战 20 天）；投降立即生效。",148,348,13.5,Color("ffd6cc"),0,true)
+   button("v:peace","派遣议和使者",146,388,296,44,false,true)
+   button("v:yield","投降",452,388,296,44)
   else:
-   txt("当前关系："+state,132,296,14,PAPER)
-   button("v:ally","邀请联合",130,322,200,36,false,affinity(i)>=30 and not s.n[i].ally)
-   button("v:treaty","邀请军事同盟",340,322,200,36,false,affinity(i)>=30 and not friend(i,s.who))
-   button("v:war","宣战",550,322,200,36)
-   button("v:aid","请求盟军驰援",130,368,240,34,false,false,13)
-   button("v:intel","情报共享 · 联合通商",382,368,240,34,false,false,13)
-   button("v:buygnosis","求购神之心",634,368,118,34,false,false,12,story.holder(i)!=i or i>=7)
-   inspect_number(Rect2(130,368,240,34),"请求盟军驰援",["需同盟/文明联合且好感≥40，冷却 12 天。","派出 4 名精锐盟军协战 4 天。"])
-   inspect_number(Rect2(382,368,240,34),"情报共享 · 联合通商",["需同盟/联合且好感≥25。","揭示其全境视野与遗迹巢穴，跨国商路收益 +15%。"])
-   inspect_number(Rect2(634,368,118,34),"求购神之心 · 360 金",["派出购心使团；抵达时好感≥30（或≥15 有一半机会）且未交战，即花 360 金买下对方神之心。","对方已失去或已归还神之心时不可用。"])
-   txt("好感 %+d    国际威胁 %d    好感≥30 可联合/结盟；好感≥40 可请盟军驰援。"%[affinity(i),s.threat],132,424,12,DIM)
-   txt("情报共享后：揭示该国全境视野与遗迹巢穴，跨国商路 +15%。",132,444,12,DIM)
- box(130,566,624,1,RIM)
- txt("至少三国存续即可开会，友方或好感达 15 的非交战国赞成。",132,588,13,DIM)
- button("vote","召开会议" if s.t>=s.meeting else clockstr(s.meeting-s.t),592,576,161,36,false,true)
+   dtxt("当前关系："+state,148,342,13.5,Color("fff2d8"))
+   button("v:ally","邀请联合",146,368,196,36,false,affinity(i)>=30 and not s.n[i].ally)
+   button("v:treaty","邀请军事同盟",350,368,196,36,false,affinity(i)>=30 and not friend(i,s.who))
+   button("v:war","宣战",554,368,194,36)
+   button("v:aid","请求盟军驰援",146,414,190,34,false,false,12.5)
+   button("v:intel","情报共享 · 联合通商",344,414,198,34,false,false,12.5)
+   button("v:buygnosis","求购神之心",550,414,198,34,false,false,12.5,story.holder(i)!=i or i>=7)
+   inspect_number(Rect2(146,414,190,34),"请求盟军驰援",["需同盟/文明联合且好感≥40，冷却 12 天。","派出 4 名精锐盟军协战 4 天。"])
+   inspect_number(Rect2(344,414,198,34),"情报共享 · 联合通商",["需同盟/联合且好感≥25。","揭示其全境视野与遗迹巢穴，跨国商路收益 +15%。"])
+   inspect_number(Rect2(550,414,198,34),"求购神之心 · 360 金",["派出购心使团；抵达时好感≥30（或≥15 有一半机会）且未交战，即花 360 金买下对方神之心。","对方已失去或已归还神之心时不可用。"])
+   dtxt("好感 %+d    国际威胁 %d    好感≥30 可联合/结盟；好感≥40 可请盟军驰援。"%[affinity(i),s.threat],148,466,10.8,Color("a9c4d0"))
+   dtxt("情报共享后：揭示该国全境视野与遗迹巢穴，跨国商路 +15%。",148,490,10.8,Color("a9c4d0"))
+ # ===== 底部议事脚栏 =====
+ var frect=Rect2(130,590,624,52)
+ dpanel(frect,Color(0.035,0.105,0.145,0.92),Color(0.85,0.68,0.40,0.45),6,1.0)
+ dtxt("至少三国存续即可开会，友方或好感达 15 的非交战国赞成。",146,611,11.5,Color("a9c4d0"))
+ button("vote","召开会议" if s.t>=s.meeting else clockstr(s.meeting-s.t),600,598,142,34,false,true)
+ dtxt("派使、赠礼、通商与结盟均需使者抵达后生效  ·  按 C 返回角色",130,660,10.5,Color("7f9aa8"))
+ paper_mode=false
 
 func army_view():
  wide_frame("全国军务   /   现役军令",13)
+ _ornate_canvas(Rect2(118,110,1144,592))
+ paper_mode=false
  drawer_header_btn(DRAWER_WIDE,"army_tab0","征募与雇佣",202,140,false,false,14)
  drawer_header_btn(DRAWER_WIDE,"army_tab1","现役军令",62,132,true,false,14)
  var team=troops(s.who)
  var u=unit_by_id()
  if team.size()>0:
   if u==null:u=team[0]
-  card(130,122,1120,190,"paper_card")
-  draw_style_box(ui["slot"],Rect2(146,138,112,158))
-  soldier(u.f,u.job,Vector2(202,282),2.5)
-  txt((u.tag+"  " if u.vision else "")+soldier_name(u)+"   #"+str(u.uid),276,152,19,JADE,0,true)
-  pill(ORDERS[u.order],1228,152,GOLD,12,2)
-  txt("生命 %d/%d     士气 %d     补给 %d     Lv.%d"%[u.hp,u.maxhp,u.morale,u.food,u.get("level",1)],276,190,15)
-  inspect_number(Rect2(276,172,560,36),soldier_name(u),["攻击 %d    防御 %d"%[battle.army_damage(u),wild.defense(u)],"精通 %d    护盾 %d"%[battle.mastery(u),u.shield],"经验 %d"%u.xp])
-  pill(("神之眼 · "+ELE[u.element]) if u.vision else "觉醒率 %.1f%%"%(u.chance*100),276,228,colour(u.element) if u.vision else GOLD,12,0)
+  var r=Rect2(130,122,1116,192)
+  dpanel(r,Color("0c2330"),Color(0.85,0.68,0.40,0.52),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+  draw_ornate_corners(r,Color("d7ae62b8"),9.0)
+  # 加大部队立绘展示框：阵营丝绸竖旗背景 + 大幅高清兵种立绘（轻微呼吸）
+  var fr=Rect2(142,132,142,172)
+  dpanel(fr,Color("07161f"),Color(0.85,0.68,0.40,0.55),7,1.2)
+  draw_silk_banner(fr.position.x+38.0,fr.position.y+8.0,66.0,156.0,u.f)
+  var bob=sin(time*2.4)*1.5
+  var spc=Vector2(fr.position.x+71.0,fr.position.y+94.0+bob)
+  draw_circle(spc,47.0,Color(0,0,0,0.24))
+  draw_arc(spc,47.0,0,TAU,36,Color(0.85,0.68,0.40,0.55),1.4,true)
+  draw_arc(spc,50.0,0,TAU,36,Color(0.36,0.85,0.72,0.34),1.0,true)
+  var trow=1 if int(u.job)==1 else 0
+  dsheet("troops",TROOPS_TEX,8,2,trow*8+clampi(int(u.f),0,7),Rect2(spc.x-65.0,spc.y-66.0,130,130))
+  # 文字详情
+  dtxt((u.tag+"  " if u.vision else "")+soldier_name(u)+"   #"+str(u.uid),298,138,19,Color("fff0cc"),0,true)
+  dchip(str(ORDERS[u.order]),1230,148,Color("ffd27a"),11,2,false,Color("ffe6b0"))
+  dtxt("生命 %d/%d     士气 %d     补给 %d     Lv.%d"%[u.hp,u.maxhp,u.morale,u.food,u.get("level",1)],298,176,13.0,Color("e8dcc4"))
+  inspect_number(Rect2(298,158,560,36),soldier_name(u),["攻击 %d    防御 %d"%[battle.army_damage(u),wild.defense(u)],"精通 %d    护盾 %d"%[battle.mastery(u),u.shield],"经验 %d"%u.xp])
+  dchip(("神之眼 · "+ELE[int(u.element)]) if u.vision else "觉醒率 %.1f%%"%(u.chance*100),298,216,colour(int(u.element)) if u.vision else Color("ffd27a"),10.5,0,false,Color("fff0cc"))
   var rtxt="军衔："+battle.rank_name(u)
   if u.get("elite",false):rtxt+="  ·  "+battle.elite_name(u.f)+"（"+battle.elite_desc(u.f)+"）"
   elif int(u.get("level",1))<5:rtxt+="  ·  Lv.5 解锁 "+battle.elite_name(u.f)
-  txt(rtxt,276,264,13,JADE)
-  for j in 3:button("army"+str(j),["上一队","下一队","定位"][j],876+j*108,252,98,34)
-  for j in 7:
-   var ox=130+j*160
-   if j==1 and not u.member:
-    card(ox,382,152,46,"paper_soft")
-    txt("未入队",ox+76,405,13,DIM,1)
-   else:button("order"+str(j),ORDERS[j],ox,382,152,46,u.order==j)
+  var rsz=fit_txt(rtxt,600,11.2,9.2)
+  dtxt(rtxt,298,242,rsz,Color("8ff0d6"))
+  for j in 3:button("army"+str(j),["上一队","下一队","定位"][j],896.0+float(j)*108.0,264,98,34,false,false,12.5)
   var res=progression.resonance()
   if res.is_empty():
-   txt("元素共鸣：未激活 · 定向觉醒可凑齐双元素 / 四色编队共鸣",132,336,13,JADE)
+   dtxt("元素共鸣：未激活 · 定向觉醒可凑齐双元素 / 四色编队共鸣",132,330,12.0,Color("ffd27a"))
   else:
    var rn=[]
    var rdesc=[]
    for rid in res:
     rn.append(progression.res_name(rid))
     rdesc.append(progression.res_desc(rid))
-   txt("元素共鸣："+" + ".join(rn),132,336,13,JADE)
-   inspect_number(Rect2(130,322,1120,18),"编队元素共鸣",rdesc)
-  txt("贴近士兵按 F 加入编队。左键点选或框选，右键行军、驻防或攻击。",132,360,12,DIM)
-  button("rally","编队跟随",130,446,220,46,false,true)
-  button("return","全军撤回",362,446,220,46)
-  button("deploy","全军集结",594,446,220,46)
-  card(130,516,1120,76,"paper_soft")
-  txt("回归编制会自动分配各城驻防。",146,554,15,GOLD)
-  button("muster","回归编制",1050,534,184,42)
+   dtxt("元素共鸣："+" + ".join(rn),132,330,12.0,JADE,0,true)
+   inspect_number(Rect2(130,318,1120,24),"编队元素共鸣",rdesc)
+  dtxt("贴近士兵按 F 加入编队。左键点选或框选，右键行军、驻防或攻击。",132,352,10.8,Color("a9c4d0"))
+  for j in 7:
+   var ox=132.0+float(j)*155.0
+   if j==1 and not u.member:
+    dpanel(Rect2(ox,372,148,46),Color("0b1d28"),Color(0.85,0.68,0.40,0.28),6,1.0)
+    dtxt("未入队",ox+74.0,386.0,11.5,Color("7f97a3"),1)
+   else:button("order"+str(j),ORDERS[j],ox,372,148,46,u.order==j,false,13)
+  button("rally","编队跟随",130,434,220,44,false,true,14)
+  button("return","全军撤回",362,434,220,44,false,false,14)
+  button("deploy","全军集结",594,434,220,44,false,false,14)
+  var br=Rect2(130,494,1116,76)
+  dpanel(br,Color("0d2532"),Color(0.85,0.68,0.40,0.36),6,1.0)
+  sigil(11,154,532,22)
+  dtxt("回归编制会自动分配各城驻防。",174,520,12.5,Color("ffd480"),0,true)
+  dtxt("各城兵营等级决定驻军名额；退役士兵将回到城市人口。",174,543,10.5,Color("a9c4d0"))
+  button("muster","回归编制",1042,512,184,40,false,false,14)
+  # 作战指令速查（填充下半区，保持作战室氛围）
+  var tip=Rect2(130,588,1116,86)
+  dpanel(tip,Color(0.03,0.09,0.125,0.9),Color(0.85,0.68,0.40,0.30),6,1.0)
+  draw_ornate_corners(tip,Color("d7ae6290"),8.0)
+  sigil(13,152,612,20)
+  dtxt("作战指令速查",166,600,11.5,Color("ffd480"),0,true)
+  dtxt("左键点选或框选部队，右键行军 / 驻防 / 攻击；贴近士兵按 F 加入或移出编队。",166,622,10.8,Color("a9c4d0"))
+  dtxt("「跟随」命令让部队贴身护卫主角；「编队跟随 / 全军集结」自动分配出征与城防。",166,644,10.8,Color("8aa3af"))
  else:
-  card(130,240,1120,200,"paper_card")
-  txt("暂无直属部队",690,310,26,GOLD,1,true)
-  txt("切到「征募与雇佣」选择兵种与城市；或在己方兵营按 F 快速征募。",690,362,15,DIM,1)
+  var er=Rect2(130,238,1116,210)
+  dpanel(er,Color("0b2230"),Color(0.85,0.68,0.40,0.50),8,1.2)
+  draw_ornate_corners(er,Color("d7ae62b0"),10.0)
+  draw_silk_banner(er.position.x+34.0,er.position.y+48.0,64,110,s.who)
+  dtxt("暂无直属部队",690,284,26,Color("ffe6b0"),1,true)
+  dtxt("切到「征募与雇佣」选择兵种与城市；或在己方兵营按 F 快速征募。",690,340,13.5,Color("a9c4d0"),1)
+ paper_mode=false
 
 func unit_by_id():
  for u in troops(s.who):
@@ -334,39 +463,43 @@ func help():
 
 func system_menu():
  heading("纪元设置")
- card(340,166,600,72,"paper_card")
- txt("存档与进度",356,188,12,GOLD)
- button("save","保存进度 F5",356,198,176,34,false,false,14)
- button("load","读取存档 F9",540,198,184,34,false,false,14)
- button("slots","存档管理",732,198,192,34,false,false,14)
- card(340,246,600,72,"paper_card")
- txt("画面显示",356,268,12,GOLD)
- # 5 键等距排布：356..924（间距 7px，宽 108 / 128 / 104 / 100 / 100），全部落在卡片内不溢出不重叠。
- button("fullscreen","全屏 " + ("开" if cfg_fullscreen else "关"),356,278,108,34,cfg_fullscreen,false,13)
- button("res","分辨率 %d×%d"%[RESOLUTIONS[cfg_res].x,RESOLUTIONS[cfg_res].y],471,278,128,34,false,false,13)
- button("quality","画质 " + ("精致" if cfg_quality == 1 else "标准"),606,278,104,34,cfg_quality == 1,false,13)
- button("fog","迷雾 " + ("开" if fog else "关"),717,278,100,34,fog,false,13)
- button("shake","震动 " + ("开" if cfg_shake else "关"),824,278,100,34,cfg_shake,13)
- inspect_number(Rect2(606,278,104,34),"画质模式",["精致 HD-2D：开启 32× 细腻地形、像素抖动云雾、七国氛围微粒与动态时代光影；标准像素：更轻量，适合低配或偏好极简像素。"])
- inspect_number(Rect2(717,278,100,34),"敌军迷雾",["关闭后可直接看到全图敌军与单位。"])
- inspect_number(Rect2(824,278,100,34),"镜头震动",["主角 Q 爆发与 Boss 预警引爆时轻微震屏（3–5px / 0.16s）。","写入 settings.cfg，可随时开关。"])
- card(340,326,600,72,"paper_card")
- txt("音频设置",356,348,12,GOLD)
- button("sound","音乐 " + ("开" if sound else "关"),356,358,150,34,sound,false,14)
- button("musicvol","音乐音量 %d%%"%roundi(cfg_music*100),514,358,190,34,false,false,14)
- button("sfxvol","音效音量 %d%%"%roundi(cfg_sfx*100),712,358,210,34,false,false,14)
- card(340,406,600,56,"paper_card")
- button("menu","返回标题",356,418,260,34,false,false,14)
- button("exit","退出游戏",646,418,260,34,false,false,14)
+ card(340,154,600,70,"paper_card")
+ txt("存档与进度",356,175,12,GOLD)
+ button("save","保存进度 F5",356,184,176,34,false,false,14)
+ button("load","读取存档 F9",540,184,184,34,false,false,14)
+ button("slots","存档管理",732,184,192,34,false,false,14)
+ card(340,232,600,110,"paper_card")
+ txt("画面显示",356,254,12,GOLD)
+ # 7 键分两行 4+3 等距排布：两行均严格铺满 356..924（568px，间距 4px），零重叠零截断；卡片 +38px 后整页仍在卷轴框内零溢出。
+ button("fullscreen","全屏 " + ("开" if cfg_fullscreen else "关"),356,264,126,34,cfg_fullscreen,false,13)
+ button("res","分辨率 %d×%d"%[RESOLUTIONS[cfg_res].x,RESOLUTIONS[cfg_res].y],486,264,170,34,false,false,13)
+ button("quality","画质 " + ("精致" if cfg_quality == 1 else "标准"),660,264,122,34,cfg_quality == 1,false,13)
+ button("daynight","昼夜光影 " + ("开" if cfg_daynight else "关"),786,264,138,34,cfg_daynight,false,13)
+ button("fog","迷雾 " + ("开" if fog else "关"),356,302,186,34,fog,false,13)
+ button("shake","震动 " + ("开" if cfg_shake else "关"),546,302,186,34,cfg_shake,false,13)
+ button("edge_pan","边缘滚屏 " + ("开" if cfg_edge_pan else "关"),736,302,188,34,cfg_edge_pan,false,13)
+ inspect_number(Rect2(660,264,122,34),"画质模式",["精致 HD-2D：开启 32× 细腻地形、像素抖动云雾、七国氛围微粒与动态时代光影；标准像素：更轻量，适合低配或偏好极简像素。"])
+ inspect_number(Rect2(786,264,138,34),"昼夜光影",["按每个游戏日 30 秒循环清晨 / 正午 / 黄昏 / 暮夜柔和光色。","黄昏左上金光增强、投影略拉长；暮夜深蓝轻罩不透明度 ≤ 14%，永不压暗战场。","黄昏与夜晚自动点亮主城、城镇、冶矿厂、璃月大桥、地脉之花与仙灵柱的柔和灯火。","写入 settings.cfg，可随时开关。"])
+ inspect_number(Rect2(356,302,186,34),"敌军迷雾",["关闭后可直接看到全图敌军与单位。"])
+ inspect_number(Rect2(546,302,186,34),"镜头震动",["主角 Q 爆发与 Boss 预警引爆时轻微震屏（3–5px / 0.16s）。","写入 settings.cfg，可随时开关。"])
+ inspect_number(Rect2(736,302,188,34),"边缘滚屏",["鼠标贴近屏幕四边时镜头自动朝边缘平移，越靠边越快（基础 720 px/s，对角归一化，0.35×→1.0× 渐进加速）。","方向键 ← ↑ ↓ → 随时自由平移镜头；普通地图下持续按 WASD 超过 0.15 秒或按 C / 定位自己 一键回锁跟随主角。","写入 settings.cfg，可随时开关。"])
+ card(340,350,600,70,"paper_card")
+ txt("音频设置",356,371,12,GOLD)
+ button("sound","音乐 " + ("开" if sound else "关"),356,380,150,34,sound,false,14)
+ button("musicvol","音乐音量 %d%%"%roundi(cfg_music*100),514,380,190,34,false,false,14)
+ button("sfxvol","音效音量 %d%%"%roundi(cfg_sfx*100),712,380,210,34,false,false,14)
+ card(340,428,600,50,"paper_card")
+ button("menu","返回标题",356,436,260,34,false,14)
+ button("exit","退出游戏",646,436,260,34,false,14)
  var cue="同一乐区覆盖画面 50%% 并停留 %d 秒后播放，短暂离开可续播"%roundi(music.DELAY)
  if not sound:cue="音乐已关闭"
  elif music.current in range(7):
   var deck=music.decks[music.current]
   cue="正在播放   /   "+NAMES[music.current]+"     "+clockstr(deck.get_playback_position())+"   /   "+clockstr(deck.stream.get_length())
  elif music.candidate>=0:cue=NAMES[music.candidate]+"    ·    %d 秒后播放"%ceili(maxf(0,music.DELAY-music.elapsed))
- txt(cue,640,484,13,JADE,1)
- txt("F11 / Alt+Enter 切换全屏 · 离开前请手动存档 · 读档将替换当前进度",640,500,12,DIM,1)
- button("close","返回战局",493,514,294,36,false,true,15)
+ txt(cue,640,492,13,JADE,1)
+ txt("F11 / Alt+Enter 切换全屏 · 离开前请手动存档 · 读档将替换当前进度",640,508,12,DIM,1)
+ button("close","返回战局",493,520,294,34,false,true,15)
 
 func slot_label(i):return "自动存档" if i>=SLOT_COUNT else "槽位 %d"%(i+1)
 
@@ -530,108 +663,263 @@ func wide_frame(title,sigil_idx=11):
  drawer_frame(DRAWER_WIDE,title,sigil_idx)
  drawer_sheet(DRAWER_WIDE)
 
+# ============================ 人才列传（tab 7）→ 华丽人物档案礼堂 ============================
+func _talent_trait_col(p):
+ var pal=[Color("57d6b6"),Color("f0a44e"),Color("b48cf0"),Color("7fd0f5"),Color("ffd27a"),Color("f07a6e")]
+ var key=str(p.get("trait_id",p.get("trait_name","")))
+ var h=0
+ for i in key.length():h=(h*131+key.unicode_at(i))%9973
+ return pal[h%pal.size()]
+
 func council_page():
- wide_frame("人才列传   /   "+NAMES[s.who],11)
+ drawer_frame(DRAWER_WIDE,"人才列传   /   "+NAMES[s.who],11)
+ _ornate_canvas(Rect2(118,110,1144,592))
+ dtxt("国库  %d 金"%me.r[0],1206,76,12.5,GOLD,2,true)
+ resource_tip(0,Rect2(1060,62,140,32))
  paper_mode=false
- txt("国库  %d 金"%me.r[0],1080,78,15,GOLD,2)
- resource_tip(0,Rect2(940,62,150,32))
- paper_mode=true
  if homes(s.who).is_empty():
-  actor_icon(7,0,Vector2(690,350),2.4)
-  txt("尚无领地",690,408,28,GOLD,1,true)
-  txt("可前往星渡城按 F 接管，建国后将有本国人才到访。",690,460,17,DIM,1)
-  button("capital","前往星渡城",590,512,200,46,false,true)
+  var er=Rect2(372,206,636,300)
+  dpanel(er,Color("0b2230"),Color(0.85,0.68,0.40,0.58),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+  draw_ornate_corners(er,Color("d7ae62c8"),11.0)
+  draw_silk_banner(er.position.x+26.0,er.position.y+34.0,68,110,s.who)
+  draw_hero_bust(7,Vector2(er.end.x-84.0,er.position.y+92.0),42)
+  dtxt("尚无领地",er.position.x+330.0,er.position.y+62.0,28,Color("ffe6b0"),1,true)
+  dtxt("可前往星渡城按 F 接管，建国后将有本国人才到访。",er.position.x+330.0,er.position.y+116.0,12.0,Color("c4d7de"),1)
+  button("capital","前往星渡城",er.position.x+230.0,er.position.y+190.0,200,44,false,true,15)
  else:
   talent_page()
  if show_for>0:toast_bar(flash,690)
+ paper_mode=false
+
+# 空列表态：本国宫廷礼堂迎宾画框（深青鎏金框 + 主城水印 + 黄铜四角 + 到访进度条 + 3 张图文说明卡）
+func _talent_empty_hall(enlisted):
+ var f=clampi(s.who,0,7)
+ var ec=colour(f)
+ var hall=Rect2(130,160,1132,540)
+ dpanel(hall,Color("0a202c"),Color("d7ae62b0"),10,1.4,10,Color(0,0,0,0.4),Vector2(0,4))
+ var hin=hall.grow(-6.0)
+ dgrad_h(hin,Color("0b2533"),Color(ec.r*0.24,ec.g*0.24,ec.b*0.24))
+ # 本国主城高清水印（右侧淡入）
+ dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,f,Rect2(790,164,400,400),Color(1,1,1,0.15))
+ dgrad_h(Rect2(hin.position.x,hin.position.y,240,hin.size.y),Color(0.04,0.12,0.17,0.42),Color(0.04,0.12,0.17,0.0))
+ draw_rect(hin,Color(0.85,0.68,0.40,0.34),false,1.0)
+ draw_ornate_corners(hall,Color("e2bb70d8"),14.0)
+ # 左侧垂挂丝绸国旗
+ draw_silk_banner(164,186,70,124,f)
+ # 标题与副标
+ dtxt("尚未招募人才" if enlisted else "静候贤才",268,206,34,Color("fff0cc"),0,true)
+ var sub="已招募名册暂无人才 · 请在「可招募」名单中邀请贤才加入" if enlisted else "新贤才到访时会发来消息 · 支付 60 金即可招募入册，随后可派任总督或留在身边随行"
+ dtxt(sub,270,262,12.0,Color("e9d6a8"))
+ ddivider(270,1226,284,Color("d7ae62a0"),true)
+ # 下一位贤才到访的实时天数进度条
+ var next_txt=""
+ var frac=0.0
+ if s.route==2:next_txt="当前路线暂停招募"
+ elif s.who==7 and homes(7).is_empty():next_txt="建国后开启招募"
+ elif s.open_slots<court.pool.size():
+  var remain=maxf(0.0,float(s.next_arrival)-float(s.t))
+  next_txt="下一位贤才到访  ·  第 %d 日  ·  还有 %.1f 日"%[floori(float(s.next_arrival)/DAY)+1.0,remain/DAY]
+  frac=clampf(1.0-remain/(6.0*DAY),0.04,1.0)
+ else:next_txt="本国人才已全部到访 · 请查看「可招募」名单"
+ dtxt("到访进度",270,300,11.0,Color("8fb6c4"))
+ dtxt(next_txt,336,299,13.0,JADE if frac>0.0 else Color("a9c4d0"),0,true)
+ var pbar=Rect2(270,330,560,10)
+ dpanel(pbar,Color(0.02,0.055,0.08,0.95),Color(0.85,0.68,0.40,0.45),5,1.0)
+ if frac>0.01:
+  dgrad_h(Rect2(271.5,331.5,(pbar.size.x-3.0)*frac,7.0),Color("2f9f8a"),Color("8ff2d8"))
+  var gx=pbar.position.x+1.5+(pbar.size.x-3.0)*frac
+  var gl=0.5+0.5*sin(time*4.0)
+  draw_circle(Vector2(gx,335),7.0,Color(0.55,0.95,0.84,0.22+0.12*gl))
+  draw_circle(Vector2(gx,335),3.0,Color("eafff8"))
+ for k in range(1,4):draw_line(Vector2(270.0+560.0*k/4.0,330),Vector2(270.0+560.0*k/4.0,340),Color(0.05,0.10,0.14,0.55),1.0)
+ dtxt("%d%%"%roundi(frac*100.0),838,324,13.0,Color("ffe6b0"),2,true)
+ dtxt("可招募 %d 人  ·  已招募 %d 人  ·  名册共 %d 人"%[court.available(false).size(),court.available(true).size(),court.pool.size()],270,352,10.5,Color("9fb6c0"))
+ # 3 张图文小卡：总督系统 / 随行系统 / 招贤纳士
+ var c_titles=["总督系统","随行系统","招贤纳士"]
+ var c_tags=["派任城市","贴身光环","60 金 / 人"]
+ var c_desc=[
+  "派任本国城市担任总督，按等级提供城市特质加成（每级 +3%）。",
+  "留在主角身边随行，光环作用于周围 180px 内友军，可随行军与战斗成长。",
+  "贤才到访后发来消息，支付 60 金即可招募入册；名册可切换查看可招募与已招募。"
+ ]
+ var c_cols=[Color("57d6b6"),Color("f0a44e"),Color("ffd27a")]
+ for ci in 3:
+  var cd_col=c_cols[ci]
+  var cr=Rect2(162.0+float(ci)*356.0,438,340,200)
+  dpanel(cr,Color(0.035,0.10,0.14,0.92),Color(cd_col.r,cd_col.g,cd_col.b,0.58),8,1.2,6,Color(0,0,0,0.35),Vector2(0,2))
+  draw_ornate_corners(cr,Color(cd_col.r,cd_col.g,cd_col.b,0.74),8.0)
+  var ir=Rect2(cr.position.x+12.0,cr.position.y+14.0,86,86)
+  dpanel(ir,Color("06141d"),Color(cd_col.r,cd_col.g,cd_col.b,0.55),6,1.0)
+  draw_circle(Vector2(ir.position.x+43.0,ir.position.y+45.0),33.0,Color(cd_col.r,cd_col.g,cd_col.b,0.17))
+  if ci==0:dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,f,Rect2(ir.position.x+5.0,ir.position.y+6.0,76,76))
+  elif ci==1:dsheet("troops",TROOPS_TEX,8,2,f,Rect2(ir.position.x+8.0,ir.position.y+8.0,70,70))
+  else:dsheet("court_hd",COURT_HD_TEX,8,1,f,Rect2(ir.position.x+6.0,ir.position.y+6.0,74,74))
+  dtxt(c_titles[ci],cr.position.x+110.0,cr.position.y+14.0,16.0,Color("fff0cc"),0,true)
+  dchip(c_tags[ci],cr.position.x+110.0,cr.position.y+52.0,cd_col,9.5,0,false,cd_col.lightened(0.32))
+  var dl=wrap_px(c_desc[ci],214,11.0)
+  for li in mini(4,dl.size()):dtxt(dl[li],cr.position.x+110.0,cr.position.y+70.0+float(li)*17.0,11.0,Color("c9d8de"))
+ dtxt("提示：在「可招募」名册中选中贤才 → 招募，然后可派任总督或留在身边随行。",270,660,10.8,Color("8aa3af"))
 
 func talent_page():
  var available=court.available(false)
  var staff=court.available(true)
  var visible_slots=staff if enlisted else available
- button("pool_list","可招募    "+str(available.size()),130,120,146,38,not enlisted)
- button("staff_list","已招募    "+str(staff.size()),284,120,146,38,enlisted)
+ button("pool_list","可招募    "+str(available.size()),130,113,146,32,not enlisted,false,13)
+ button("staff_list","已招募    "+str(staff.size()),284,113,146,32,enlisted,false,13)
  var when="本国人才已全部到访"
  if s.route==2:when="当前路线暂停招募"
  elif s.who==7 and homes(7).is_empty():when="建国后开启招募"
  elif s.open_slots<court.pool.size():when="下一位到访    第 %d 日"%(floori(s.next_arrival/DAY)+1)
- txt(NAMES[s.who]+"    /    第 %d 日    ·    "%(floori(s.t/DAY)+1)+when,1246,138,16,DIM,2)
- draw_style_box(ui["paper_card"],Rect2(130,170,300,516))
- draw_style_box(ui["paper_card"],Rect2(446,170,804,516))
- draw_rect(Rect2(446,170,804,3),colour(s.who))
+ dtxt(NAMES[s.who]+"    /    第 %d 日    ·    "%(floori(s.t/DAY)+1)+when,1250,128,11.5,Color("a9c4d0"),2)
  if visible_slots.is_empty():
   person=-1
-  txt("暂无人选",280,400,19,DIM,1)
-  sigil(15,848,300,78)
-  txt("尚未招募人才" if enlisted else "静候贤才",848,390,29,GOLD,1,true)
-  txt("从可招募名单邀请人才后，在此派任总督。" if enlisted else "新人才到访时会发来消息。招募需支付 60 金。",848,446,17,PAPER,1)
+  _talent_empty_hall(enlisted)
   return
+ # ===== 左侧名册（44×44 高清 court_hd 头像 + 金边细框 + 特质彩色微胶囊） =====
+ var lp=Rect2(130,162,300,538)
+ dpanel(lp,Color("0a1f2b"),Color(0.85,0.68,0.40,0.52),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+ draw_ornate_corners(lp,Color("d7ae62b8"),9.0)
+ _panel_crest(lp,5,Color("123845"),"名册  %d / %d"%[visible_slots.size(),court.pool.size()])
  if person not in visible_slots:
   person=visible_slots[0]
   dossier=0
  for j in visible_slots.size():
   var i=visible_slots[j]
-  var y=176+54*j
-  if y+51>680:break
+  var y=178.0+float(j)*60.0
+  if y+54.0>692.0:break
   var p=court.pool[i]
-  var r=Rect2(134,y,292,51)
+  var r=Rect2(136,y,288,54)
+  var sel=i==person
+  var hov=r.has_point(mouse)
   hot.append([r,"person"+str(i)])
-  draw_style_box(ui["paper_card_hover"] if i==person else (ui["item_hover"] if r.has_point(mouse) else ui["paper_soft"]),Rect2(134,y,292,51))
-  if i==person:draw_rect(Rect2(136,y+7,3,37),Color("0f5f5c"))
-  portrait(i,144,y+6,39)
-  txt(p.name,194,y+25,16,PAPER)
-  txt(p.trait_name,411,y+25,15,GOLD,2)
+  var tc=_talent_trait_col(p)
+  if sel:
+   dpanel(r,Color(tc.r*0.20,tc.g*0.20,tc.b*0.20,0.95),Color("ffe09a"),6,1.5,4,Color(tc.r,tc.g,tc.b,0.20),Vector2(0,1))
+   draw_rect(Rect2(136,y+5,4,44),Color(tc.r,tc.g,tc.b,0.95))
+  else:
+   dpanel(r,Color("13313f") if hov else Color("0d2431"),Color("e0ba6c") if hov else Color(0.85,0.68,0.40,0.30),6,1.0)
+  # 44×44 高清 court_hd 头像 + 金边细框
+  draw_rect(Rect2(147,y+4,48,48),Color(0.03,0.08,0.11,1.0))
+  portrait(i,149,y+6,44)
+  draw_rect(Rect2(147.5,y+4.5,47,47),Color("e0ba6c") if sel else Color(0.85,0.68,0.40,0.62),false,1.4)
+  mark(149,y+6,Color("ffe6ad"),1.8)
+  mark(193,y+6,Color("ffe6ad"),1.8)
+  mark(149,y+50,Color("ffe6ad"),1.8)
+  mark(193,y+50,Color("ffe6ad"),1.8)
+  dtxt(p.name,202,y+8.0,14.0,Color("fff2d8"),0,true)
+  dchip(p.trait_name,202,y+33.0,tc,8.8,0,false,tc.lightened(0.34))
+  var h_o=court.officer(i)
+  var stt="可招募" if h_o==null else post_text(h_o)
+  dtxt(stt,419,y+12.0,8.8,Color("7fe6cd") if h_o==null else Color("ffd27a"),2)
+ # ===== 右侧人物档案礼堂 =====
  var d=court.pool[person]
  var h=court.officer(person)
- # 64px 像素头像嵌入深青鎏金八角徽章，保持像素锐利
- var oc=Vector2(532,249)
- var oc_pts=PackedVector2Array()
- for k in 8:oc_pts.append(oc+Vector2.from_angle(PI/8.0+k*PI/4.0)*48.0)
- draw_colored_polygon(oc_pts,Color("0b2832"))
- var oc_line=oc_pts.duplicate()
- oc_line.append(oc_pts[0])
- draw_polyline(oc_line,Color("cfa860"),2.0,true)
- draw_arc(oc,40,0,TAU,40,Color("77e5c74d"),1.2,true)
- portrait(person,500,217,64)
- txt(d.name,611,220,26,PAPER,0,true)
- txt(NAMES[s.who],611,268,14,DIM)
- var namew=font.get_string_size(NAMES[s.who],HORIZONTAL_ALIGNMENT_LEFT,-1,14).x
- pill(d.title,611+namew+10,265,GOLD,12,0)
- pill("可招募" if h==null else post_text(h),1244,218,JADE,13,2)
- var bl=wrap_px(d.bio,700,15)
- for li in mini(2,bl.size()):txt(bl[li],476,312+li*22,15,PAPER)
- draw_style_box(ui["paper_soft"],Rect2(474,351,756,80))
- var trw=pill(d.trait_name,488,369,GOLD,13,0)
- txt(d.effect,488+trw+10,369,13,JADE)
- txt("总督  "+court.office_desc(person),488,398,12,PAPER)
- txt("随行  "+court.aura_desc(person),488,417,12,DIM)
+ var tc2=_talent_trait_col(d)
+ var ec=colour(s.who)
+ var dr=Rect2(446,162,816,538)
+ dpanel(dr,Color("0a1f2b"),Color(0.85,0.68,0.40,0.52),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+ draw_ornate_corners(dr,Color("d7ae62b8"),9.0)
+ # 顶部国色礼堂丝绸横幅
+ var hb=Rect2(454,168,800,102)
+ dpanel(hb,Color("0c2532"),Color(ec.r,ec.g,ec.b,0.55),7,1.2)
+ var hi_=hb.grow(-2.0)
+ dgrad_h(hi_,Color(0.05,0.13,0.18),Color(ec.r*0.30,ec.g*0.30,ec.b*0.30))
+ # 主城水印（淡入）
+ dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,s.who,Rect2(986,170,98,98),Color(1,1,1,0.15))
+ # 左侧垂挂丝绸国旗
+ draw_silk_banner(462,173,44,90,s.who)
+ # 92×92 鎏金八角画框高清肖像（court_hd）
+ var oc=Vector2(562,217)
+ var oR=52.0
+ var oct_pts=PackedVector2Array()
+ var oct_in=PackedVector2Array()
+ for k in 8:
+  var ang=PI/8.0+float(k)*PI/4.0
+  oct_pts.append(oc+Vector2(cos(ang),sin(ang))*oR)
+  oct_in.append(oc+Vector2(cos(ang),sin(ang))*(oR-3.2))
+ draw_colored_polygon(oct_pts,Color("07161e"))
+ draw_colored_polygon(oct_in,Color(ec.r*0.18+0.03,ec.g*0.18+0.04,ec.b*0.18+0.05))
+ var pl1=oct_pts.duplicate()
+ pl1.append(oct_pts[0])
+ draw_polyline(pl1,Color("e8c47a"),2.4,true)
+ var pl2=oct_in.duplicate()
+ pl2.append(oct_in[0])
+ draw_polyline(pl2,Color(1,0.92,0.72,0.44),1.0,true)
+ portrait(person,oc.x-33.0,oc.y-33.0,66)
+ for k in [0,2,4,6]:
+  var an2=PI/8.0+float(k)*PI/4.0
+  mark(oc.x+cos(an2)*(oR+1.2),oc.y+sin(an2)*(oR+1.2),Color("ffe6ad"),2.8)
+ # 右侧动态将领全身像素小人（troops_sheet，轻微呼吸动画）
+ var sp_c=Vector2(1142,212)
+ var breath=sin(time*2.6)
+ var bob=breath*1.4
+ draw_set_transform(Vector2(sp_c.x,sp_c.y+41.0),0,Vector2(1.0,0.32))
+ draw_circle(Vector2.ZERO,28.0,Color(0,0,0,0.42))
+ draw_set_transform(Vector2.ZERO)
+ draw_circle(sp_c,37.0,Color(ec.r,ec.g,ec.b,0.10+0.04*sin(time*2.6+0.8)))
+ draw_arc(sp_c,37.0,0,TAU,36,Color(0.85,0.68,0.40,0.58),1.3,true)
+ draw_arc(sp_c,40.0,0,TAU,36,Color(ec.r,ec.g,ec.b,0.42),1.0,true)
+ draw_set_transform(Vector2(sp_c.x,sp_c.y+42.0+bob),0,Vector2(1.0,1.0+0.014*breath))
+ dsheet("troops",TROOPS_TEX,8,2,s.who,Rect2(-42.0,-84.0,84,84))
+ draw_set_transform(Vector2.ZERO)
+ dtxt("将领风采",sp_c.x,258.0,8.2,Color("c9b98f"),1)
+ # 姓名 / 国度与头衔 / 特质 / 状态
+ dtxt(d.name,628,179,25,Color("fff0cc"),0,true)
+ dtxt(NAMES[s.who]+"   ·   "+d.title,628,215,11.5,Color("e6d3a8"))
+ dchip(d.trait_name,628,243,tc2,10.0,0,true,Color("14100a"))
+ dchip("可招募" if h==null else post_text(h),1246,183,Color("7fe6cd") if h==null else Color("ffd27a"),10.0,2,true,Color("14100a"))
+ # 生平
+ var bl=wrap_px(d.bio,726,13.0)
+ for li in mini(2,bl.size()):dtxt(bl[li],474,282.0+float(li)*22.0,13.0,Color("e8dcc4"))
+ # 特质 / 总督 / 随行 三行说明
+ var sr=Rect2(474,332,776,86)
+ dpanel(sr,Color(0.03,0.095,0.135,0.9),Color(0.85,0.68,0.40,0.40),6,1.0)
+ draw_rect(Rect2(474,338,3,74),Color(tc2.r,tc2.g,tc2.b,0.85))
+ var trw=dchip(d.trait_name,488,354,tc2,10,0,false,tc2.lightened(0.32))
+ var el=fit_txt(d.effect,748,11.5,9.5)
+ dtxt(d.effect,494+trw,347,el,Color("8ff0d6"))
+ dtxt("总督",488,370,9.5,Color("ffd480"))
+ dtxt(court.office_desc(person),522,368,11.0,Color("e8dcc4"))
+ dtxt("随行",488,391,9.5,Color("ffd480"))
+ dtxt(court.aura_desc(person),522,389,11.0,Color("a9c4d0"))
  if not enlisted:
-  txt("受邀后可随行，也可以派往一座本国城市任总督。",477,462,16,PAPER)
-  txt("随行光环作用于主角周围 180px 内友军；总督特质每级效果 +3%。",477,492,14,DIM)
-  button("invite","招募    60 金",1010,552,224,49,false,me.r[0]>=60,18)
+  dtxt("受邀后可随行，也可以派往一座本国城市任总督。",474,432,13.0,Color("fff2d8"))
+  dtxt("随行光环作用于主角周围 180px 内友军；总督特质每级效果 +3%。",474,456,11.3,Color("a9c4d0"))
+  button("invite","招募    60 金",1010,442,234,46,false,me.r[0]>=60,16)
+ else:
+  pick_city(0)
+  if district>=0:
+   button("backcity","‹",474,430,40,32)
+   dtxt(CAPS[district],618,436,14.0,Color("fff2d8"),1,true)
+   button("nextcity","›",722,430,40,32)
+   button("post1","派任总督",790,430,190,34,false,true,13)
+   button("post0","召回随行",990,430,180,34,false,false,13)
+   var other=court.stationed(district)
+   var msg="暂无总督" if other==null else other.tag+" · "+post_text(other)
+   dtxt("驻地    "+msg,474,478,11.5,Color("a9c4d0"))
+  else:dtxt("取得本国城市后可派任总督。",474,446,13.0,Color("a9c4d0"))
+ # 尚未招募的人才没有履历 / 星级记录（h==null），提前返回避免空引用。
+ if h==null:
+  dtxt("受邀招募后可查看履历、星级与总督经验。",476,532,12.0,Color("a9c4d0"))
   return
- pick_city(0)
- if district>=0:
-  button("backcity","‹",640,470,40,32)
-  txt(CAPS[district],848,486,16,PAPER,1)
-  button("nextcity","›",976,470,40,32)
-  button("post1","派任总督",744,520,190,34,false,true,13)
-  button("post0","召回随行",948,520,176,34,false,false,13)
-  var other=court.stationed(district)
-  var msg="暂无总督" if other==null else other.tag+" · "+post_text(other)
-  txt("驻地    "+msg,477,540,14,DIM)
- else:txt("取得本国城市后可派任",477,486,16,DIM)
- box(474,570,760,1,RIM)
- txt("履历   /   Lv.%d"%h.rank,477,592,15,GOLD)
- var need=maxi(1,int(h.rank)*12)
+ # 履历 / 星级 / 总督经验条 / 翻页
+ ddivider(474,1240,514,Color("d7ae6270"),true)
+ dtxt("履历",476,528,14.0,Color("ffd480"),0,true)
+ for k in 5:
+  var on=k<h.rank
+  mark(532.0+float(k)*15.0,537.0,Color("ffd27a") if on else Color(0.40,0.50,0.56,0.70),4.0 if on else 3.2)
+ dtxt("Lv.%d"%h.rank,616,528,12.0,Color("fff2d8"),0,true)
  var exp_ratio=1.0 if h.rank>=5 else clampf(float(h.renown)/60.0,0.0,1.0)
- bar(630,587,150,6,exp_ratio,JADE)
- txt("已满级" if h.rank>=5 else "总督历练 %d / 60"%int(h.renown),790,592,12,DIM)
- button("hprev","‹",1150,576,42,28)
- button("hnext","›",1200,576,42,28)
+ var eb=Rect2(476,551,360,8)
+ dpanel(eb,Color(0.02,0.055,0.08,0.95),Color(0.85,0.68,0.40,0.35),4,1.0)
+ if exp_ratio>0.01:dgrad_h(Rect2(477.5,552.5,357.0*exp_ratio,5.0),Color("2f9f8a"),Color("8ff2d8"))
+ dtxt("已满级" if h.rank>=5 else "总督历练 %d / 60"%int(h.renown),846,548,10.5,Color("a9c4d0"))
+ button("hprev","‹",1148,530,42,28)
+ button("hnext","›",1200,530,42,28)
  for j in 2:
   var idx=dossier*2+j
-  if idx<h.history.size():txt(h.history[idx],477,622+j*24,13,PAPER if j==0 else DIM)
+  if idx<h.history.size():dtxt("· "+str(h.history[idx]),476,574.0+float(j)*24.0,11.5,Color("e8dcc4") if j==0 else Color("9fb6c0"))
+ dtxt("提示：派任总督后该城获得对应城市特质加成；留在身边随行则为主体与周围友军提供光环。",476,646,10.3,Color("7f9aa8"))
 
 func hall_access(c):
  return hall==c.idx and city==hall and (c.f==s.who if observing else c.p.distance_to(player.p)<=TOUCH)
@@ -649,227 +937,1180 @@ func municipal():
  civ_city_view()
  return
 
-# ============================ 左侧「城市」→ 城市方针（7 种统一城市定位） ============================
+# ============================ 左侧「城市」→ 城市方针（图文融合的城政规划图） ============================
+const POLICY_ICON_KIND=["town","emblem","farm","mine","barracks","caravan","house"]
+const POLICY_COL=[Color("8fa7b3"),Color("57d6b6"),Color("8fcf62"),Color("f0a44e"),Color("ee6a5e"),Color("ffd27a"),Color("f08a9e")]
+
+func _city_is_capital(cc):
+ var f=int(cc.get("f",8))
+ if f<0 or f>=8:return false
+ return Vector2(cc.p).distance_to(seat(f))<1.0
+
+# 城市高清微缩图：首都 capitals_hd / 城镇 towns_sheet（星渡城 → capitals_hd 第 8 格）
+func _city_hd_cell(cc):
+ var f=int(cc.get("f",8))
+ if _city_is_capital(cc):return ["capitals_hd",4,2,clampi(f,0,7)]
+ if f>=0 and f<7:return ["towns",4,2,f]
+ if int(cc.idx)==7:return ["capitals_hd",4,2,7]
+ return ["towns",4,2,7]
+
+func _dsheet_city(cell,rect,mod=Color.WHITE):
+ if String(cell[0])=="capitals_hd":dsheet("capitals_hd",CAPITALS_HD_TEX,int(cell[1]),int(cell[2]),int(cell[3]),rect,mod)
+ else:dsheet("towns",TOWNS_TEX,int(cell[1]),int(cell[2]),int(cell[3]),rect,mod)
+
+func _draw_city_thumb(cc,rect):
+ dpanel(rect,Color(0.025,0.075,0.105,0.98),Color(0.85,0.68,0.40,0.58),5,1.0)
+ var pad=rect.grow(-3.0)
+ var ec=colour(clampi(int(cc.get("f",0)),0,7))
+ dgrad_v(pad,Color(0.08,0.17,0.22,0.95),Color(0.04,0.10,0.14,0.95))
+ draw_circle(pad.get_center()+Vector2(0,-2),pad.size.x*0.40,Color(ec.r,ec.g,ec.b,0.16))
+ _dsheet_city(_city_hd_cell(cc),pad.grow(-1.0))
+
+# 7 张城市方针卡的左侧高清视觉图标：手动→市政厅、均衡→水车徽章、农业→HD 风车农场、工业→双囱冶矿厂、军事→兵营堡垒、商贸→商队马车、安抚→暖灯住宅
+func _draw_policy_icon(j,x,y,size,f):
+ var col=POLICY_COL[clampi(int(j),0,POLICY_COL.size()-1)]
+ var c=Vector2(x+size*.5,y+size*.5)
+ draw_circle(c,size*0.46,Color(col.r,col.g,col.b,0.13))
+ draw_arc(c,size*0.46,0,TAU,30,Color(col.r,col.g,col.b,0.36),1.2,true)
+ var ir=Rect2(x+size*.10,y+size*.10,size*.80,size*.80)
+ match int(j):
+  0:dsheet("towns",TOWNS_TEX,4,2,clampi(int(f),0,6),ir)
+  1:draw_tech_emblem(0,c,size*0.74)
+  2:dsheet("buildings",BUILDINGS_TEX,4,2,0,ir)
+  3:dsheet("buildings",BUILDINGS_TEX,4,2,2,ir)
+  4:dsheet("buildings",BUILDINGS_TEX,4,2,5,ir)
+  5:dsheet("props_hd",PROPS_HD_TEX,4,2,2,ir)
+  6:dsheet("buildings",BUILDINGS_TEX,4,2,3,ir)
+
 func city_policy_page():
  wide_frame("城市方针   /   "+NAMES[s.who],8)
+ _ornate_canvas(Rect2(118,110,1144,592))
+ dtxt("国库  %d 金"%me.r[0],1206,76,12.5,GOLD,2,true)
+ resource_tip(0,Rect2(1060,62,140,32))
  paper_mode=false
- txt("国库  %d 金"%me.r[0],1080,78,15,GOLD,2)
- resource_tip(0,Rect2(940,62,150,32))
- paper_mode=true
+ var f=clampi(s.who,0,7)
  var cities=homes(s.who)
  if cities.is_empty():
-  card(410,250,560,176,"paper_card")
-  txt("尚未建国",690,294,24,GOLD,1,true)
-  txt("前往星渡城靠近市政厅按 F 和平接管（80 金 30 粮），建国后即可为每座城市设定方针。",690,338,14,DIM,1)
-  button("capital","前往星渡城",550,376,280,44,false,true,15)
+  var er=Rect2(340,210,600,290)
+  dpanel(er,Color("0b2230"),Color(0.85,0.68,0.40,0.55),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+  draw_ornate_corners(er,Color("d7ae62c0"),11.0)
+  draw_silk_banner(er.position.x+28,er.position.y+36,64,104,s.who)
+  dtxt("尚未建国",er.position.x+360,er.position.y+62,26,Color("ffe6b0"),1,true)
+  dtxt("前往星渡城靠近市政厅按 F 和平接管（80 金 30 粮），",er.position.x+360,er.position.y+110,12,Color("c4d7de"),1)
+  dtxt("建国后即可为每座城市设定方针。",er.position.x+360,er.position.y+132,12,Color("c4d7de"),1)
+  button("capital","前往星渡城",er.position.x+250,er.position.y+196,280,44,false,true,15)
+  paper_mode=false
   return
  if district<0 or district>=s.cities.size() or s.cities[district].f!=s.who:district=cities[0].idx
  # 顶部快捷：全部均衡 / 全部手动
- button("policy_all:1","全部均衡方针",130,120,124,32,false,false,12)
- button("policy_all:0","全部改为手动",258,120,132,32,false,false,12)
- inspect_number(Rect2(130,120,260,32),"全国方针",["全部均衡方针：所有己方城市改为「均衡发展」并自动补齐建设与驻防。","全部改为手动：所有己方城市改为「手动管理」，停止自动下单。"])
- txt("己方城市  %d / 8"%cities.size(),130,176,13,DIM)
- # 左侧城市列表
+ button("policy_all:1","全部均衡方针",128,114,124,30,false,false,12)
+ button("policy_all:0","全部改为手动",256,114,132,30,false,false,12)
+ inspect_number(Rect2(128,114,260,30),"全国方针",["全部均衡方针：所有己方城市改为「均衡发展」并自动补齐建设与驻防。","全部改为手动：所有己方城市改为「手动管理」，停止自动下单。"])
+ dtxt("己方城市  %d / 8  ·  点击左侧城市切换"%cities.size(),414,122,11.5,Color("a9c4d0"))
+ # ===== 左侧城市列表：每行左侧嵌迷你高清建筑缩略图 =====
+ var lp=Rect2(124,158,268,536)
+ dpanel(lp,Color("0a1f2b"),Color(0.85,0.68,0.40,0.52),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+ draw_ornate_corners(lp,Color("d7ae62b8"),9.0)
+ _panel_crest(lp,8,Color("123845"),"城市列表")
  for j in 8:
   if j>=cities.size():break
   var cc=cities[j]
-  var y=186+j*55
-  var r=Rect2(130,y,260,51)
+  var y=174.0+float(j)*62.5
+  if y+58.0>690.0:break
+  var r=Rect2(130,y,256,56)
   hot.append([r,"policy_sel:"+str(cc.idx)])
   var sel=cc.idx==district
-  card(130,y,260,51,"paper_card_sel" if sel else ("paper_card_hover" if r.has_point(mouse) else "paper_card"))
-  draw_rect(Rect2(133,y+9,3,33),colour(cc.f))
-  txt(CAPS[cc.idx],144,y+18,15,JADE if sel else PAPER,0,true)
-  pill(court.POLICY[int(cc.policy)],384,y+18,GOLD if cc.policy!=0 else DIM,10,2)
+  var hov=r.has_point(mouse)
+  var cf=colour(cc.f)
+  if sel:
+   dpanel(r,Color(cf.r*0.20,cf.g*0.20,cf.b*0.20,0.95),Color("ffe09a"),6,1.5,4,Color(cf.r,cf.g,cf.b,0.20),Vector2(0,1))
+   draw_rect(Rect2(130,y+5,4,46),Color(cf.r,cf.g,cf.b,0.95))
+  else:
+   dpanel(r,Color("13313f") if hov else Color("0d2431"),Color("e0ba6c") if hov else Color(0.85,0.68,0.40,0.30),6,1.0)
+  _draw_city_thumb(cc,Rect2(139,y+5,46,46))
+  dtxt(CAPS[cc.idx],194,y+9.5,13.8,Color("fff2d8") if sel else Color("e6d9bd"),0,true)
+  var pidx=clampi(int(cc.policy),0,6)
+  dchip(str(court.POLICY[pidx]),387,y+19.5,POLICY_COL[pidx],8.2,2,sel,Color("14100a") if sel else POLICY_COL[pidx].lightened(0.34))
   var gov=court.stationed(cc.idx)
   var gname=gov.tag if gov!=null else "无总督"
-  txt("%d/%d · 满意%d · %s · 队列%d"%[cc.pop,cc.cap,int(cc.mood),gname,cc.works.size()],144,y+38,11,DIM)
- # 右侧选中城市概览
+  var info="%d/%d · 满意%d · %s · 队列%d"%[cc.pop,cc.cap,int(cc.mood),gname,cc.works.size()]
+  var isz=fit_txt(info,240,10.0,8.6)
+  dtxt(info,194,y+34.5,isz,Color("a9c4d0"))
+ # ===== 右上：深青鎏金城景横幅（真实高清城市建模 + 圆形总督小头像 + 5 项图标指标胶囊） =====
  var c=s.cities[district]
- card(402,120,848,108,"paper_card")
- draw_rect(Rect2(405,132,3,84),Color("0f5f5c88"))
+ var bnr=Rect2(402,116,850,116)
+ var cf2=colour(c.f)
+ dpanel(bnr,Color("0a212d"),Color("d7ae6290"),8,1.2,8,Color(0,0,0,0.4),Vector2(0,3))
+ var bi=bnr.grow(-3.0)
+ dgrad_h(bi,Color("0b2735"),Color(cf2.r*0.26,cf2.g*0.26,cf2.b*0.26))
+ var wm=_city_hd_cell(c)
+ _dsheet_city(wm,Rect2(bnr.end.x-168,122,152,152),Color(1,1,1,0.15))
+ dgrad_h(Rect2(bnr.end.x-240,120,120,106),Color(0.06,0.14,0.18,0.0),Color(0.06,0.14,0.18,0.36))
+ draw_rect(bi,Color(0.85,0.68,0.40,0.30),false,1.0)
+ draw_ornate_corners(bnr,Color("e2bb70c8"),10.0)
+ # 左侧真实高清城市建模
+ var cr=Rect2(410,124,98,98)
+ dpanel(cr,Color(0.025,0.075,0.105,0.95),Color(cf2.r,cf2.g,cf2.b,0.55),6,1.0)
+ draw_circle(cr.get_center()+Vector2(0,4),42,Color(cf2.r,cf2.g,cf2.b,0.16))
+ _dsheet_city(wm,cr.grow(-4.0))
+ # 驻城总督：圆形小头像（court_hd）
  var officer=court.advisors.get(district)
- draw_style_box(ui["slot"],Rect2(414,132,84,84))
- if officer!=null:portrait(officer.pid,422,140,68)
- else:actor_icon(mini(c.f,7),0,Vector2(456,200),1.05)
- txt(CAPS[district],512,150,20,PAPER,0,true)
+ var av=Vector2(538,136)
+ draw_circle(av,23.0,Color(0.02,0.06,0.085,0.95))
+ draw_circle(av,20.0,Color(cf2.r*0.22,cf2.g*0.22,cf2.b*0.22))
+ if officer!=null:portrait(officer.pid,av.x-16.0,av.y-16.0,32)
+ else:sigil(14,av.x,av.y,24)
+ draw_arc(av,21.5,0,TAU,28,Color("e0ba6c") if officer!=null else Color(0.55,0.62,0.68,0.6),1.6,true)
+ draw_arc(av,24.0,0,TAU,28,Color(cf2.r,cf2.g,cf2.b,0.55),1.0,true)
+ dtxt("主官",av.x,160.0,8.2,Color("a9c4d0"),1)
+ # 城名 + 总督与特质
+ dtxt(CAPS[district],576,126,21,Color("fff0cc"),0,true)
  var od=court.pool[officer.pid] if officer!=null else null
  if od!=null:
-  pill(officer.tag+" · "+od.trait_name,664,148,GOLD,12,0)
+  dchip(officer.tag+" · "+od.trait_name,692,141,Color("ffd27a"),9.5,0,false,Color("ffe6b8"))
+  var eff_txt=od.effect+"（每级 +3%）"
+  var esz=fit_txt(eff_txt,570,10.2,8.8)
+  dtxt(eff_txt,576,158.0,esz,Color("8ff0d6"))
  else:
-  pill("暂无主官",664,148,DIM,12,0)
- txt("人口 %d / %d    存粮 %d    城防 %d    日生产力 %.1f"%[c.pop,c.cap,int(c.stock[1]),int(c.hp),industry.power(c)],512,180,14,PAPER)
- if officer!=null:
-  txt("总督特质  "+od.effect+"（每级 +3%）",512,206,12,JADE)
- else:
-  txt("可在左侧「人才」派任总督获得城市特质加成。",512,206,12,DIM)
- txt("当前施工",1012,150,12,GOLD,0,true)
+  dchip("暂无主官",692,141,Color("8fa7b3"),9.5,0,false,Color("c7d6dc"))
+  dtxt("可在左侧「人才」派任总督获得城市特质加成。",576,158.0,10.2,Color("a9c4d0"))
+ # 右侧：当前施工
  var task_txt="暂无施工任务"
  if not c.works.is_empty():task_txt="队列 %d 项  ·  首项 %s"%[c.works.size(),towns.name(c.task) if c.task>=0 else "—"]
- txt(task_txt,1012,172,13,PAPER)
- txt("可用地块 %d / %d    待业 %d 人"%[industry.limit(c)-industry.used(c),industry.limit(c),idle(c)],1012,196,12,DIM)
- txt("城市定位 / 方针   ·   点击立即生效",414,248,14,GOLD,0,true)
- # 3 × 3 网格：7 张方针卡 + 劳力分配优先 + 快捷操作
+ dtxt("当前施工",bnr.end.x-14.0,124,10.5,Color("ffd480"),2,true)
+ var tsz2=fit_txt(task_txt,184,11.0,8.8)
+ dtxt(task_txt,bnr.end.x-14.0,144,tsz2,Color("fff2d8"),2)
+ dtxt("待业 %d 人 · 可用地块 %d/%d"%[idle(c),industry.limit(c)-industry.used(c),industry.limit(c)],bnr.end.x-14.0,163,9.3,Color("a9c4d0"),2)
+ # 5 项带图标指标胶囊
+ var caps=[
+  [5,"人口","%d/%d"%[c.pop,c.cap],Color("57d6b6")],
+  [1,"存粮","%d"%int(c.stock[1]),Color("8fcf62")],
+  [7,"城防","%d"%int(c.hp),Color("7fd0f5")],
+  [4,"生产力","%.1f"%industry.power(c),Color("f0a44e")],
+  [8,"地块","%d/%d"%[industry.limit(c)-industry.used(c),industry.limit(c)],Color("ffd27a")]
+ ]
+ var cap_x=576.0
+ for cap in caps:
+  var cw_=dtw(str(cap[2]),10.2)+dtw(str(cap[1]),9.6)+32.0
+  var cy_=207.0
+  dpanel(Rect2(cap_x,195.0,cw_,24.0),Color(0.025,0.075,0.105,0.92),Color(cap[3].r,cap[3].g,cap[3].b,0.50),12,1.0)
+  sigil(int(cap[0]),cap_x+13.0,cy_,15)
+  dtxt(str(cap[1]),cap_x+23.0,200.4,9.6,Color("a9c4d0"))
+  dtxt(str(cap[2]),cap_x+26.0+dtw(str(cap[1]),9.6),200.2,10.2,Color("fff2d8"),0,true)
+  cap_x+=cw_+7.0
+ # ===== 城市定位 / 7 张图文融合方针卡 =====
+ dtxt("城市定位 / 方针",406,244,13.0,Color("ffd480"),0,true)
+ dtxt("·  点击立即生效  ·  选中项亮金描边并带左上角勾徽",520,245,10.3,Color("a9c4d0"))
  var gx=[402,690,978]
- var gy=[262,358,454]
+ var gy=[268,362,456]
  for j in 7:
-  var x=gx[j%3]
-  var y=gy[floori(j/3.0)]
-  var r=Rect2(x,y,272,86)
+  var x=float(gx[j%3])
+  var y=float(gy[floori(j/3.0)])
+  var r=Rect2(x,y,272,84)
   hot.append([r,"policy_set:"+str(j)])
   var sel=int(c.policy)==j
-  card(x,y,272,86,"paper_card_sel" if sel else ("paper_card_hover" if r.has_point(mouse) else "paper_card"))
-  if sel:draw_rect(Rect2(x+3,y+3,266,80),Color("0f5f5c"),false,1.6)
-  txt(str(j)+"  "+court.POLICY[j],x+12,y+24,15,GOLD if sel else JADE,0,true)
-  if sel:pill("当前",x+260,y+20,JADE,11,2)
-  var lines=wrap_px(court.POLICY_DESC[j],246,11)
-  for li in mini(3,lines.size()):txt(lines[li],x+12,y+46+li*15,11,DIM if not sel else PAPER)
+  var hov=r.has_point(mouse)
+  var pcol=POLICY_COL[j]
+  if sel:
+   var pls=0.5+0.5*sin(time*3.6)
+   dpanel(r,Color(pcol.r*0.16,pcol.g*0.16,pcol.b*0.16,0.96),Color("ffe08a"),8,2.0,8,Color(1.0,0.80,0.36,0.20+0.12*pls),Vector2(0,1))
+  else:
+   dpanel(r,Color("14313f") if hov else Color("0e2634"),Color("e0ba6c") if hov else Color(0.85,0.68,0.40,0.34),8,1.2 if hov else 1.0)
+  _draw_policy_icon(j,x+6.0,y+6.0,72.0,f)
+  dtxt(str(j)+"  "+str(court.POLICY[j]),x+84.0,y+12.0,14.0,Color("ffe08a") if sel else Color("fff2d8"),0,true)
+  if sel:
+   var bc=Vector2(x+13.0,y+13.0)
+   draw_circle(bc,9.0,Color("164b44"))
+   draw_arc(bc,9.0,0,TAU,20,Color("ffe08a"),1.6,true)
+   dtxt("✓",bc.x,bc.y-5.0,10.5,Color("ffe6a6"),1,false,Color(0,0,0,0.0))
+  var lines=wrap_px(court.POLICY_DESC[j],172,10.0)
+  for li in mini(3,lines.size()):dtxt(lines[li],x+84.0,y+35.0+float(li)*14.5,10.0,Color("e8dcc4") if sel else Color("a8c2ce"))
   inspect_number(r,court.POLICY[j]+"  ·  城市方针",wrap_px(court.POLICY_DESC[j],270,14))
- # 劳力分配优先（自动 / 粮 / 木 / 矿）
- card(690,454,272,86,"paper_soft")
- txt("劳力分配优先",704,474,13,GOLD,0,true)
+ # 劳力分配优先
+ var pr=Rect2(690,456,272,84)
+ dpanel(pr,Color("0d2532"),Color(0.85,0.68,0.40,0.36),8,1.0)
+ _panel_crest(pr,4,Color("123845"),"劳力分配优先")
  var pri=["自动","粮","木","矿"]
- for p in 4:
-  button("policy_prior:"+str(p),pri[p],704+p*62,490,54,34,int(c.prior)==p,false,12)
- inspect_number(Rect2(690,454,272,86),"劳力分配优先",["自动：按城市方针与粮食缺口自动调配。","粮 / 木 / 矿：待业人口优先补入对应岗位。"])
+ for p in 4:button("policy_prior:"+str(p),pri[p],704.0+float(p)*62.0,492,56,32,int(c.prior)==p,false,12)
+ inspect_number(pr,"劳力分配优先",["自动：按城市方针与粮食缺口自动调配。","粮 / 木 / 矿：待业人口优先补入对应岗位。"])
  # 本城快捷操作
- card(978,454,272,86,"paper_soft")
- txt("本城快捷操作",992,474,13,GOLD,0,true)
- button("policy_build:"+str(c.idx),"进入本城建设",990,490,124,36,false,true,12)
- button("policy_demolish:"+str(c.idx),"拆除建筑",1124,490,114,36,false,false,12)
- # 最近政报（3–4 条）
- card(402,550,848,132,"paper_card")
- txt("最近政报",416,572,15,GOLD,0,true)
+ var qr=Rect2(978,456,272,84)
+ dpanel(qr,Color("0d2532"),Color(0.85,0.68,0.40,0.36),8,1.0)
+ _panel_crest(qr,8,Color("3a2c16"),"本城快捷操作")
+ button("policy_build:"+str(c.idx),"进入本城建设",990,500,124,34,false,true,12)
+ button("policy_demolish:"+str(c.idx),"拆除建筑",1122,500,116,34,false,false,12)
+ # ===== 最近政报 =====
+ var rp=Rect2(402,552,850,140)
+ dpanel(rp,Color("0a1f2b"),Color(0.85,0.68,0.40,0.50),8,1.0,6,Color(0,0,0,0.3),Vector2(0,2))
+ draw_ornate_corners(rp,Color("d7ae62a8"),8.0)
+ _panel_crest(rp,9,Color("123845"),"最近政报")
  if not c.has("reports") or c.reports.is_empty():
-  txt("尚无自动政报。选择非「手动管理」方针后，官员会在这里说明自动订单。",416,610,13,DIM)
+  dtxt("尚无自动政报。选择非「手动管理」方针后，官员会在这里说明自动订单。",418,598,11.5,Color("a9c4d0"))
  else:
   for j in mini(4,c.reports.size()):
-   txt(str(c.reports[j]),416,596+j*20,12,PAPER if j==0 else DIM)
+   var ry=580.0+float(j)*23.0
+   draw_line(Vector2(420.0,ry+6.0),Vector2(431.0,ry+6.0),Color(0.36,0.85,0.72,0.6),1.4,true)
+   dtxt(str(c.reports[j]),440.0,ry,11.2,Color("e8dcc4") if j==0 else Color("9fb6c0"))
+ paper_mode=false
 
-# ============================ 左侧「科研」→ 全局可视化科技树 ============================
+# ============================ 左侧「科研」→ 文明 6 星图观测室 × 全局科技树 ============================
+# 深空星图观测室：5 大时代竖带 + 顶部 5 面时代彩旗横标 + 4 分支 × 7 阶层公共科技 + 底部本国专属特色星带。
+# 节点卡片：左侧 48px 鎏金彩绘圆徽章（已完成翠玉金环 / 在研旋转金弧进度环 / 锁定压暗去饱和）、
+# 右上《维多利亚 3》生产方式小缎带、左下尤里卡闪电胶囊、底部在研进度条；底部为「古龙遗迹学者」插画横栏。
+const TECH_VIEW=Rect2(124,116,1132,580)
+const TECH_BAR_RECT=Rect2(820,138,428,8)
+# 默认「一屏尽览」使用紧凑列距 141px；一旦滚轮/拖拽/时代旗触发卷轴，切到宽列距 160px 并平移 tech_scroll_x。
+const TECH_SCROLL_MAX=134.0
+const TECH_NODE_W=132.0
+const TECH_NODE_H=70.0
+const TECH_COL_X0=130.0
+const TECH_COL_PITCH=141.0
+const TECH_COL_X0_WIDE=134.0
+const TECH_COL_PITCH_WIDE=160.0
+const TECH_ROW_Y0=180.0
+const TECH_ROW_PITCH=76.0
+const TECH_UNIQ_Y=487.0
+const TECH_ERA_X=[124.0,407.0,689.5,971.5,1112.5,1256.0]
+const TECH_ERA_ROMAN=["I","II","III","IV","V"]
+const TECH_ERA_TAG=["拓荒与启蒙","城邦与工艺","列国与战阵","秘境与深渊","弑神与终焉"]
+const TECH_BRANCH_DARK=[Color("5fd6b0"),Color("f0a44e"),Color("f07068"),Color("b28cf0")]
+
+var _tech_star_cache=[]
+
+# ---- 科技树横向卷轴接口（时代卷轴：鼠标拖拽 / 滚轮左右平移 / 顶部时代旗跳转 / 顶部滚动条） ----
+func _tech_scrolling():return tech_scroll_x>0.01 or tech_drag
+func _tech_x0():return TECH_COL_X0_WIDE if _tech_scrolling() else TECH_COL_X0
+func _tech_pitch():return TECH_COL_PITCH_WIDE if _tech_scrolling() else TECH_COL_PITCH
+func _tech_scroll_limit():return 134.0
+func tech_content_width():return TECH_VIEW.size.x+_tech_scroll_limit()
+func tech_scroll_max():return _tech_scroll_limit()
+func clamp_tech_scroll():
+ tech_scroll_x=clampf(tech_scroll_x,0.0,_tech_scroll_limit())
+ return tech_scroll_x
+func tech_era_scroll(i):
+ var units=[0,2,4,6,7]
+ return clampf(float(units[clampi(int(i),0,4)])*TECH_COL_PITCH_WIDE-8.0,0.0,_tech_scroll_limit())
+func tech_era_scroll_row(_i):return 0.0
+func tech_unit_x(unit,scroll=-1.0):
+ if scroll>=0.0:return TECH_COL_X0_WIDE+float(clampi(int(unit),0,7))*TECH_COL_PITCH_WIDE-float(scroll)
+ return _tech_x0()+float(clampi(int(unit),0,7))*_tech_pitch()-tech_scroll_x
+func tech_col_x(col,scroll=-1.0):return tech_unit_x(col,scroll)
+func tech_row_y(row):return TECH_ROW_Y0+float(clampi(int(row),0,3))*TECH_ROW_PITCH
+# 卷轴视口内的完整节点才绘制/命中（卷轴平移时两端节点依次进出视口，绝不溢出抽屉）。
+func _tech_visible(r):return r.position.x>=TECH_VIEW.position.x-0.6 and r.end.x<=TECH_VIEW.end.x+0.6
+
+func fit_font_size(text,maxw,base,min_sz=9):
+ return fit_txt(text,maxw,base,min_sz)
+
+func _tech_era_name(e):
+ return str(tech_tree.ERAS[clampi(int(e),0,4)])
+
+func _tech_branch_col(b):
+ return TECH_BRANCH_DARK[clampi(int(b),0,3)]
+
+func _tech_pm_color(nd):
+ # 生产方式小缎带配色：生产方式 / 制度 / 兵种 / 战法 四类高辨识度色（维多利亚 3 风格）。
+ var tag=str(nd.get("pm_tag",""))
+ var base=Color("d09a48")
+ if tag.begins_with("制度"):base=Color("3f86ad")
+ elif tag.begins_with("兵种"):base=Color("bf5948")
+ elif tag.begins_with("战法"):base=Color("8a63be")
+ return base
+
+func _tech_stars():
+ if _tech_star_cache.is_empty():
+  var rng=RandomNumberGenerator.new()
+  rng.seed=20261231
+  for i in 120:
+   _tech_star_cache.append([rng.randf_range(130.0,1250.0),rng.randf_range(120.0,690.0),rng.randf_range(0.6,1.8),rng.randf_range(0.0,TAU),rng.randf_range(0.5,2.1)])
+ return _tech_star_cache
+
+# 节点所在列：T0..T3→0..3，T4 默认→4（mil_6 / ele_6 双线并行→5），T5→6，T6→7。
+func _tech_col_of(nd):
+ var t=int(nd.tier)
+ var id=str(nd.id)
+ if t>=5:return t+1
+ if t==4 and (id=="mil_6" or id=="ele_6"):return 5
+ return t
+
+func _tech_node_rect(nd):
+ var col=_tech_col_of(nd)
+ var x=tech_unit_x(col)
+ if int(nd.branch)==4:return Rect2(x,TECH_UNIQ_Y,TECH_NODE_W,TECH_NODE_H)
+ return Rect2(x,TECH_ROW_Y0+float(int(nd.branch))*TECH_ROW_PITCH,TECH_NODE_W,TECH_NODE_H)
+
+# 前置连线折线路由：同排直线 / 跨分支沿列间缝隙折线 / 同排分叉与跨空列绕行排间缝隙。
+func _tech_edge_points(rq,nd):
+ var ar=_tech_node_rect(rq)
+ var br=_tech_node_rect(nd)
+ var ac=Vector2(ar.end.x,ar.position.y+TECH_NODE_H*.5)
+ var bc=Vector2(br.position.x,br.position.y+TECH_NODE_H*.5)
+ var did=str(nd.id)
+ if int(rq.branch)!=int(nd.branch):
+  var lane=br.position.x-4.5
+  return PackedVector2Array([ac,Vector2(lane,ac.y),Vector2(lane,bc.y-8.0),Vector2(bc.x,bc.y-8.0)])
+ if did in ["mil_6","ele_6"]:
+  var gy=ar.end.y+3.0
+  var lane1=ar.end.x+4.5
+  var lane2=br.position.x-4.5
+  return PackedVector2Array([Vector2(ac.x,ar.position.y+22.0),Vector2(lane1,ar.position.y+22.0),Vector2(lane1,gy),Vector2(lane2,gy),Vector2(lane2,br.position.y+22.0),Vector2(bc.x,br.position.y+22.0)])
+ if did in ["mil_7","ele_7"] and absf(ac.y-bc.y)<1.0:
+  var gy2=ar.end.y+3.0
+  var la=ac.x+4.5
+  var lb=bc.x-4.5
+  return PackedVector2Array([Vector2(ac.x,ar.position.y+48.0),Vector2(la,ar.position.y+48.0),Vector2(la,gy2),Vector2(lb,gy2),Vector2(lb,br.position.y+48.0),Vector2(bc.x,br.position.y+48.0)])
+ return PackedVector2Array([ac,bc])
+
+func _tech_tip_rows(f,id,rate):
+ var nd=tech_tree.node(id)
+ if nd.is_empty():return []
+ var miss=tech_tree.missing(f,id)
+ var is_done=tech_tree.has(f,id)
+ var is_res=tech_tree.researching(f,id)
+ var ready=tech_tree.eureka_done(f,id)
+ var cost=tech_tree.cost(f,id)
+ var et=tech_tree.effective_time(f,id)
+ var bt=float(nd.time)
+ var rows=[str(nd.desc)]
+ rows.append("🏷 "+str(nd.get("pm_tag","")))
+ if is_done:
+  rows.append("⚡ 灵感（尤里卡）：已研完该项科技")
+ elif ready:
+  rows.append("⚡ 灵感已触发：研究耗时 −40%%（%d → %d 秒）"%[int(bt),ceili(et)])
+ else:
+  rows.append("⚡ 灵感未触发：%s（触发后耗时 −40%%）"%str(nd.get("eureka_desc","")))
+ rows.append("费用 %d 金  ·  基础耗时 %d 秒%s"%[cost,int(bt),("  ·  当前 %d 秒"%ceili(et)) if ready and not is_done else ""])
+ if nd.req.is_empty():rows.append("前置：无")
+ else:
+  var names=[]
+  for rq in nd.req:names.append(str(tech_tree.node(rq).name)+("（已研）" if tech_tree.has(f,rq) else "（未研）"))
+  rows.append("前置："+" + ".join(names))
+ if rate>0.0:rows.append("按当前科研速度 %.2f / 秒，预计 %d 秒完成"%[rate,ceili(et/maxf(0.01,rate))])
+ else:rows.append("尚无城市 / 研究所提供科研速度")
+ rows.append("纪元：%s  ·  %s"%[str(tech_tree.ERAS[clampi(int(nd.get("era",0)),0,4)]),("已进入" if tech_tree.era_ready(f,id) else "尚未进入（不阻挡研究）")])
+ rows.append("状态："+("已研" if is_done else ("在研 · %d%%"%roundi(tech_tree.progress(f)*100.0) if is_res else ("可研 · 点击开研" if miss.is_empty() else "锁定 · 需前置 "+" + ".join(miss)))))
+ if str(nd.get("flavor",""))!="":rows.append("「"+str(nd.flavor)+"」")
+ return rows
+
+func _tech_draw_node(nd,r,f,hov):
+ var id=str(nd.id)
+ var x=r.position.x
+ var y=r.position.y
+ var w=r.size.x
+ var h=r.size.y
+ var is_done=tech_tree.has(f,id)
+ var is_res=tech_tree.researching(f,id)
+ var miss=tech_tree.missing(f,id)
+ var avail=miss.is_empty() and not is_done and not is_res
+ var uniq=int(nd.branch)==4
+ var bc=_tech_branch_col(nd.branch)
+ var pulse=0.5+0.5*sin(time*4.2)
+ # ---- 卡片底：4 种清晰状态 ----
+ if is_done:
+  dpanel(r,Color("0a2a30"),Color("55d9b6"),7,1.5,5,Color(0.25,0.80,0.68,0.16),Vector2(0,1))
+ elif is_res:
+  dpanel(r,Color("113039"),Color("ffd684"),7,1.8,8,Color(1.0,0.78,0.34,0.20+0.12*pulse),Vector2(0,1))
+ elif avail:
+  if uniq:
+   dpanel(r,Color("1b2c34"),Color("ffe09a") if hov else Color("e6b45c"),7,2.0 if hov else 1.4,6,Color(1.0,0.80,0.42,0.24 if hov else 0.12),Vector2(0,1))
+  else:
+   dpanel(r,Color("16414f") if hov else Color("123543"),Color("ffe3a3") if hov else Color("cfa860"),7,2.0 if hov else 1.3,6,Color(0,0,0,0.4),Vector2(0,1))
+ else:
+  dpanel(r,Color("0c1f2a"),Color("2c4554"),7,1.0,0)
+ # 顶部内高光
+ draw_line(Vector2(x+8.0,y+1.8),Vector2(x+w-8.0,y+1.8),Color(1,1,1,0.10 if (is_done or is_res or avail) else 0.04),1.0)
+ # ---- 左侧 48×48 鎏金彩绘圆徽章 + 状态光环 ----
+ var ec=Vector2(x+28.0,y+35.0)
+ if is_done:draw_circle(ec,27.5,Color(0.30,0.88,0.74,0.16))
+ elif is_res:draw_circle(ec,28.5,Color(1.0,0.80,0.36,0.14+0.08*pulse))
+ elif avail:draw_circle(ec,26.0,Color(bc.r,bc.g,bc.b,0.18 if uniq else 0.11))
+ var tint=Color.WHITE if (is_done or is_res or avail) else Color(0.40,0.45,0.52,0.58)
+ var icon_slot=int(nd.icon) if nd.has("icon") else int(nd.branch)*4+int(nd.era)
+ draw_tech_emblem(icon_slot,ec,48.0,tint)
+ if is_done:
+  draw_arc(ec,25.5,0,TAU,40,Color(0.36,0.90,0.76,0.95),2.2,true)
+  draw_arc(ec,28.2,0,TAU,40,Color(1.0,0.86,0.52,0.72),1.2,true)
+ elif is_res:
+  var prg=tech_tree.progress(f)
+  draw_arc(ec,26.8,0,TAU,40,Color(0.04,0.10,0.14,0.88),3.4,true)
+  draw_arc(ec,26.8,-PI/2.0,-PI/2.0+TAU*clampf(prg,0.03,1.0),40,Color("ffe08a"),3.2,true)
+  var ra=time*2.6
+  draw_arc(ec,29.8,ra,ra+1.3,14,Color(1.0,0.96,0.78,0.90),2.0,true)
+  var endp=ec+Vector2(cos(-PI/2.0+TAU*clampf(prg,0.0,1.0)),sin(-PI/2.0+TAU*clampf(prg,0.0,1.0)))*26.8
+  draw_circle(endp,3.4,Color(1.0,0.95,0.72,0.95))
+ elif avail:
+  draw_arc(ec,25.0,0,TAU,36,Color(bc.r,bc.g,bc.b,0.85 if uniq else 0.62),1.4,true)
+ else:
+  draw_arc(ec,24.5,0,TAU,32,Color(0.35,0.48,0.58,0.45),1.2,true)
+ if uniq and (is_done or is_res or avail):
+  mark(x+9.5,y+10.0,Color("ffe08a"),3.2)
+ # ---- 右上《维多利亚 3》生产方式小缎带（pm_tag） ----
+ var pm=str(nd.get("pm_tag",""))
+ if pm!="":
+  var short_pm=pm.get_slice("：",1) if "：" in pm else pm
+  if short_pm=="":short_pm=pm
+  var pmc=_tech_pm_color(nd)
+  var rsz=8.6
+  var rtxt_s=short_pm
+  if dtw(rtxt_s,rsz)>66.0:rtxt_s=rtxt_s.left(7)
+  var rw_=dtw(rtxt_s,rsz)+14.0
+  var rx=x+w-5.0-rw_
+  var ry=y-5.0
+  var rh=13.0
+  var ribbon=PackedVector2Array([Vector2(rx+5.0,ry),Vector2(rx+rw_,ry),Vector2(rx+rw_,ry+rh),Vector2(rx+2.0,ry+rh),Vector2(rx,ry+rh*.5)])
+  var sh_p=PackedVector2Array()
+  for p in ribbon:sh_p.append(p+Vector2(0.8,1.6))
+  draw_colored_polygon(sh_p,Color(0,0,0,0.38))
+  draw_colored_polygon(ribbon,pmc.darkened(0.10 if (is_done or is_res or avail) else 0.42))
+  draw_polyline(PackedVector2Array([ribbon[0],ribbon[1],ribbon[2],ribbon[3],ribbon[4],ribbon[0]]),Color(minf(1.0,pmc.r+0.22),minf(1.0,pmc.g+0.22),minf(1.0,pmc.b+0.22),0.62 if (is_done or is_res or avail) else 0.30),1.0,true)
+  dtxt(rtxt_s,rx+rw_*.5+1.5,ry+2.4,rsz,Color("fff6e2") if (is_done or is_res or avail) else Color("a8b8c2"),1,false,Color(0,0,0,0.6))
+ # ---- 名称与状态行 ----
+ var tx_=x+55.0
+ var tw_=w-59.0
+ var nm=str(nd.name)
+ var nsz=fit_txt(nm,tw_,12.0,8.5)
+ var ncol=Color("8ff0d6") if is_done else (Color("ffe08a") if is_res else (Color("fff3dc") if avail else Color("7f97a3")))
+ dtxt(nm,tx_,y+12.5,nsz,ncol,0,true,Color(0,0,0,0.6))
+ if is_done:
+  dtxt("✓ 已研",tx_,y+29.0,9.0,Color("7fe6cd"))
+ elif is_res:
+  dtxt("在研 %d%% · 剩%d秒"%[roundi(tech_tree.progress(f)*100.0),ceili(float(me.get("tech_clock",0.0)))],tx_,y+29.0,8.6,Color("ffd27a"))
+ elif avail:
+  dtxt("%d金 · %d秒"%[tech_tree.cost(f,id),int(tech_tree.effective_time(f,id))],tx_,y+29.0,9.0,Color("ffe6b0"))
+ else:
+  dtxt("锁定",tx_,y+29.0,9.0,Color("7f97a3"))
+ # ---- 左下：尤里卡闪电胶囊（已触发亮金发光 ⚡ -40% / 未触发淡青标示条件 / 已研暗翡翠） ----
+ var ek_id=str(nd.get("eureka_id",""))
+ if ek_id!="":
+  var ready=tech_tree.eureka_done(f,id)
+  var py=y+51.5
+  if ready and is_done:
+   dpanel(Rect2(tx_,py-7.5,52.0,15.0),Color(0.09,0.27,0.26,0.95),Color(0.42,0.82,0.72,0.75),7,1.0)
+   dtxt("⚡ 已触发",tx_+26.0,py-4.8,8.4,Color("8fead6"),1,false,Color(0,0,0,0.0))
+  elif ready:
+   var gl=0.5+0.5*sin(time*4.0+float(nd.tier))
+   dpanel(Rect2(tx_,py-7.5,46.0,15.0),Color("f6c655"),Color("fff0b8"),7,1.0,4,Color(1.0,0.82,0.32,0.30+0.20*gl),Vector2.ZERO)
+   dtxt("⚡ -40%",tx_+23.0,py-4.8,8.6,Color("3a2304"),1,false,Color(0,0,0,0.0))
+  else:
+   var c_ek=Color("9ad0de") if avail else Color("6c8794")
+   dpanel(Rect2(tx_,py-7.5,54.0,15.0),Color(0.05,0.16,0.21,0.92),Color(c_ek.r,c_ek.g,c_ek.b,0.52),7,1.0)
+   dtxt("⚡ 未触发",tx_+27.0,py-4.8,8.2,c_ek,1,false,Color(0,0,0,0.0))
+ # ---- 在研节点底部进度条 / 已研与可研节点底部色线 ----
+ if is_res:
+  var prg2=tech_tree.progress(f)
+  dpanel(Rect2(x+8.0,y+h-7.5,w-16.0,3.6),Color(0.02,0.05,0.08,0.95),Color(0,0,0,0),2,1)
+  dgrad_h(Rect2(x+9.0,y+h-6.6,maxf(2.0,(w-18.0)*clampf(prg2,0.0,1.0)),1.8),Color("ffcf6a"),Color("ffe9ad"))
+ elif is_done:
+  draw_line(Vector2(x+12.0,y+h-3.0),Vector2(x+w-12.0,y+h-3.0),Color(0.36,0.88,0.74,0.55),1.4,true)
+ elif avail:
+  draw_line(Vector2(x+12.0,y+h-3.0),Vector2(x+w-12.0,y+h-3.0),Color(bc.r,bc.g,bc.b,0.72),1.4,true)
+ if avail:hot.append([r,"tech_start:"+id])
+
 func tech_tree_view():
  wide_frame("科研   /   全局科技树",10)
  paper_mode=false
- txt("国库  %d 金"%me.r[0],1080,78,15,GOLD,2)
- resource_tip(0,Rect2(940,62,150,32))
- paper_mode=true
- var f=s.who
+ var f=clampi(s.who,0,7)
+ clamp_tech_scroll()
+ var cv=TECH_VIEW
+ # ===== 深空星图观测室底板：#081924 → #0d2839 =====
+ dpanel(cv,Color("081924"),Color("d7ae6290"),8,1.2,10,Color(0,0,0,0.48),Vector2(0,4))
+ var inner=Rect2(124,116,1132,580)
+ dgrad_v(inner,Color("0a2030"),Color("0e2a3a"))
+ draw_rect(inner,Color(0.85,0.68,0.40,0.30),false,1.0)
+ # 星云与闪烁星点
+ draw_circle(Vector2(1052,214),150,Color(0.20,0.48,0.66,0.055))
+ draw_circle(Vector2(236,566),132,Color(0.42,0.34,0.70,0.050))
+ draw_circle(Vector2(704,338),190,Color(0.12,0.42,0.42,0.036))
+ for st in _tech_stars():
+  var tw=0.35+0.55*(0.5+0.5*sin(time*float(st[4])+float(st[3])))
+  draw_circle(Vector2(st[0],st[1]),float(st[2]),Color(0.95,0.90,0.74,0.30*tw))
+ # 极淡金色经纬格网
+ for gx in range(160,1256,64):
+  draw_line(Vector2(gx,178),Vector2(gx,693),Color(0.85,0.70,0.42,0.055),1.0)
+ for gy in range(180,694,52):
+  draw_line(Vector2(124,gy),Vector2(1256,gy),Color(0.85,0.70,0.42,0.055),1.0)
+ # 时代垂直分区竖带（5 段）
+ for e in 5:
+  var ex0=float(TECH_ERA_X[e])
+  var ex1=float(TECH_ERA_X[e+1])
+  var ecol=Color(tech_tree.ERA_COL[e])
+  draw_rect(Rect2(ex0,178.0,ex1-ex0,514.0),Color(ecol.r,ecol.g,ecol.b,0.085 if e%2==0 else 0.048))
+  if e>0:draw_line(Vector2(ex0,178),Vector2(ex0,692),Color(0.85,0.70,0.42,0.16),1.0)
+ # 右下角 10% 透明度本国高清主城星图水印
+ dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,f,Rect2(1000,446,256,256),Color(1,1,1,0.10))
+ # ===== 顶部摘要行 =====
  var rate=tech_tree.rate(f)
- txt("全国科研速度  %.2f / 秒"%rate,140,148,14,JADE,0,true)
- inspect_number(Rect2(136,132,230,26),"全国科研速度",["全国所有己方城市与研究所的科研速率自动汇总。","每座城市基础 0.55 / 秒；研究所每级 +0.25 / 秒。","总督（博学）、须弥、学界里程碑、危机、奇观与时间执政共同修正。"])
- txt("已研  %d / 12"%tech_tree.count(f),390,148,13,DIM)
+ var total=tech_tree.nodes_for(f).size()
+ var done_n=tech_tree.count(f)
  var rid=str(me.get("research_id",""))
+ dtxt("科研速率",133,118.5,10.5,Color("8fb6c4"))
+ dtxt("%.2f / 秒"%rate,188,117.5,13,JADE,0,true)
+ draw_line(Vector2(294,121),Vector2(294,137),Color(0.85,0.68,0.40,0.30),1.0)
+ dtxt("已研",306,118.5,10.5,Color("8fb6c4"))
+ dtxt("%d / %d"%[done_n,total],336,117.5,13,Color("fff2d6"),0,true)
+ draw_line(Vector2(408,121),Vector2(408,137),Color(0.85,0.68,0.40,0.30),1.0)
  if rid!="" and tech_tree.by_id.has(rid):
-  txt("在研  "+str(tech_tree.node(rid).name)+"  ·  剩余 %d 秒"%ceili(float(me.get("tech_clock",0.0))),620,148,14,GOLD,0,true)
+  dtxt("在研  %s  ·  %d%%  ·  剩余 %d 秒"%[str(tech_tree.node(rid).name),roundi(tech_tree.progress(f)*100.0),ceili(float(me.get("tech_clock",0.0)))],420,117.5,12.5,GOLD,0,true)
  else:
-  txt("未选择研究：点击可研节点（暖象牙色）直接开研",620,148,13,DIM)
- var colx=[140,470,800]
- var rowy=[178,268,358,448]
- var bcol=[Color("0f7a72"),Color("a06a14"),Color("b83226"),Color("6b4fb8")]
- var colnames=["阶层 I","阶层 II","阶层 III"]
- for ci in 3:txt(colnames[ci],colx[ci]+134,166,12,DIM,1)
- # 前置连线（先画线，再画节点卡覆盖端点）
- for nd in tech_tree.NODES:
-  var np=Vector2(colx[int(nd.tier)],rowy[int(nd.branch)]+36)
-  for rq in nd.req:
-   var rn=tech_tree.node(rq)
-   var pp=Vector2(colx[int(rn.tier)]+268,rowy[int(rn.branch)]+36)
-   var lc=Color("0f7a72") if tech_tree.has(f,rq) else Color("b08b5299")
-   if int(rn.branch)==int(nd.branch):
-    draw_line(pp,np,lc,3.0,true)
-    draw_circle(np,3.2,lc)
-   else:
-    # 跨分支汇聚（ele_3 ← ele_2 + ind_2）：从前置右侧出线，沿两列间隙折向目标行左侧。
-    var midx=float(colx[int(nd.tier)]-22)
-    draw_polyline(PackedVector2Array([pp,Vector2(midx,pp.y),Vector2(midx,np.y),np]),lc,3.0,true)
-    draw_circle(np,3.2,lc)
- # 节点卡片：4 种清晰状态
- for nd in tech_tree.NODES:
-  var id=str(nd.id)
-  var x=int(colx[int(nd.tier)])
-  var y=int(rowy[int(nd.branch)])
-  var r=Rect2(x,y,268,72)
-  var is_done=tech_tree.has(f,id)
-  var is_res=tech_tree.researching(f,id)
-  var miss=tech_tree.missing(f,id)
-  var hov=r.has_point(mouse)
-  if is_done:
-   card(x,y,268,72,"paper_card")
-   draw_rect(Rect2(x+.75,y+.75,266.5,70.5),JADE,false,2.2)
-  elif is_res:
-   card(x,y,268,72,"paper_card_sel")
-   draw_rect(Rect2(x+.5,y+.5,267,71),GOLD,false,2.6)
-  elif miss.is_empty():
-   hot.append([r,"tech_start:"+id])
-   card(x,y,268,72,"paper_card_hover" if hov else "paper_card")
-  else:
-   card(x,y,268,72,"paper_soft")
-   draw_rect(Rect2(x,y,268,72),Color(0.45,0.42,0.38,0.20))
-  var bc=bcol[int(nd.branch)]
-  if miss.is_empty() or is_done or is_res:draw_rect(Rect2(x+10,y+10,3,14),bc)
-  txt(tech_tree.BRANCH[int(nd.branch)]+" · "+colnames[int(nd.tier)],x+19,y+17,10,bc if (miss.is_empty() or is_done or is_res) else DIM)
-  txt(str(nd.name),x+12,y+38,15,JADE if is_done else (GOLD if is_res else (PAPER if miss.is_empty() else DIM)),0,true)
-  if is_done:
-   txt("✓ 已研",x+256,y+38,13,JADE,2)
-   txt("效果已生效",x+12,y+60,11,DIM)
-  elif is_res:
-   txt("在研",x+256,y+38,12,GOLD,2)
-   bar(x+12,y+48,244,6,tech_tree.progress(f),GOLD)
-   txt("剩余 %d 秒"%ceili(float(me.get("tech_clock",0.0))),x+256,y+65,10,GOLD,2)
-  elif miss.is_empty():
-   txt("%d 金"%int(nd.cost),x+256,y+38,13,GOLD,2)
-   txt("基础 %d 秒 · 点击开研"%int(nd.time),x+12,y+60,11,DIM)
-  else:
-   txt("锁定",x+256,y+38,12,DIM,2)
-   txt("需前置："+" + ".join(miss),x+12,y+60,11,DIM)
-  if hov:
-   var rows=[str(nd.desc),"费用 %d 金  ·  基础耗时 %d 秒"%[int(nd.cost),int(nd.time)]]
-   if nd.req.is_empty():rows.append("前置：无")
-   else:
-    var names=[]
-    for rq in nd.req:names.append(str(tech_tree.node(rq).name)+("（已研）" if tech_tree.has(f,rq) else "（未研）"))
-    rows.append("前置："+" + ".join(names))
-   if rate>0.0:rows.append("按当前全国科研速度 %.2f / 秒，预计 %d 秒完成"%[rate,ceili(float(nd.time)/maxf(0.01,rate))])
-   else:rows.append("尚无城市 / 研究所提供科研速度")
-   rows.append("状态："+("已研" if is_done else ("在研" if is_res else ("可研 · 点击开研" if miss.is_empty() else "锁定"))))
-   inspect_number(r,str(nd.name)+"  ·  "+str(int(nd.cost))+" 金",rows)
+  dtxt("点击可研节点开研  ·  悬停查看条件、灵感与生产方式",420,118.5,11.5,Color("a9c4d0"))
  # 右侧图例
- card(1140,178,110,126,"paper_soft")
- txt("图例",1152,198,12,GOLD,0,true)
- txt("✓ 已研",1152,222,11,JADE)
- txt("● 在研",1152,242,11,GOLD)
- txt("○ 可研",1152,262,11,PAPER)
- txt("× 锁定",1152,282,11,DIM)
- # 底部：古龙遗迹学者横栏
- card(130,530,1120,136,"paper_card")
- draw_rect(Rect2(133,540,3,114),Color("0f5f5c88"))
- sigil(10,166,562,26)
- txt("古龙遗迹学者",186,562,16,GOLD,0,true)
- txt("本国成果  %d     世界论文  %d     学界里程碑  %d/3"%[s.results,s.papers,int(s.get("paper_tier",0))],356,562,14,JADE)
- inspect_number(Rect2(130,536,1120,34),"古龙遗迹学者",["每名在岗学者每秒提交 1 篇；每 20 篇本国成果获得 1 份证据。","世界论文 100 / 250 / 500 篇触发全提瓦特回响：全国科研 +8% / +16% / +24%，对天理增伤 +6% / +12% / +18%。","地脉共鸣（ele_2）使遗迹学者论文产出 +25%。"])
+ var lg=[["● 已研",Color("6fe6cb")],["◐ 在研",Color("ffd27a")],["○ 可研",Color("fff2d6")],["✕ 锁定",Color("7f97a3")]]
+ var lx=1248.0
+ for k in range(lg.size()-1,-1,-1):
+  var lw_=dtw(lg[k][0],10.0)
+  dtxt(lg[k][0],lx-lw_,121.0,10.0,lg[k][1])
+  lx-=lw_+12.0
+ # ===== 顶部 5 时代彩旗横标（吞尾横旗，当前时代高亮金边） =====
+ var cur_era=int(s.get("era",0))
+ for e in 5:
+  var px0=float(TECH_ERA_X[e])+2.0
+  var px1=float(TECH_ERA_X[e+1])-2.0
+  var pr=Rect2(px0,147.0,px1-px0,28.0)
+  hot.append([Rect2(pr.position.x,pr.position.y,pr.size.x-12.0,pr.size.y),"tech_era:"+str(e)])
+  var ecol2=Color(tech_tree.ERA_COL[e])
+  var cur=e==cur_era
+  var base_p=ecol2.darkened(0.22 if cur else 0.46)
+  var notch=12.0
+  var cloth=PackedVector2Array([Vector2(pr.position.x,pr.position.y),Vector2(pr.end.x-notch,pr.position.y),Vector2(pr.end.x,pr.position.y+14.0),Vector2(pr.end.x-notch,pr.end.y),Vector2(pr.position.x,pr.end.y)])
+  draw_colored_polygon(PackedVector2Array([Vector2(pr.position.x+1.5,pr.position.y+2.0),Vector2(pr.end.x-notch+1.5,pr.position.y+2.0),Vector2(pr.end.x+1.5,pr.position.y+16.0),Vector2(pr.end.x-notch+1.5,pr.end.y+2.0),Vector2(pr.position.x+1.5,pr.end.y+2.0)]),Color(0,0,0,0.32))
+  draw_colored_polygon(cloth,base_p)
+  draw_colored_polygon(PackedVector2Array([Vector2(pr.position.x,pr.position.y),Vector2(pr.end.x-notch,pr.position.y),Vector2(pr.end.x-notch,pr.position.y+9.0),Vector2(pr.position.x,pr.position.y+9.0)]),Color(1,1,1,0.10 if cur else 0.06))
+  var edge_c=Color("ffe3a3") if cur else Color(ecol2.r*0.75+0.2,ecol2.g*0.75+0.2,ecol2.b*0.75+0.2,0.55)
+  draw_polyline(PackedVector2Array([cloth[0],cloth[1],cloth[2],cloth[3],cloth[4],cloth[0]]),edge_c,1.6 if cur else 1.0,true)
+  if cur:
+   draw_line(Vector2(pr.position.x+4.0,pr.end.y-2.5),Vector2(pr.end.x-notch,pr.end.y-2.5),Color(1.0,0.9,0.62,0.85),1.6,true)
+  var ncol=Color("fff6e0") if cur else Color("e8dcc4")
+  dtxt(TECH_ERA_ROMAN[e],pr.position.x+11.0,pr.position.y+7.0,13.5,Color("ffe3a3") if cur else ncol,0,true)
+  dtxt(str(tech_tree.ERAS[e]),pr.position.x+27.0,pr.position.y+7.4,12.5,ncol,0,true)
+  if cur:
+   mark(pr.end.x-16.0,pr.position.y+12.0,Color("ffe08a"),3.4)
+  inspect_number(pr,str(tech_tree.ERAS[e])+"  ·  第 %d 幕"%[e+1],["时代底色："+str(TECH_ERA_TAG[e]),("世界已进入该时代" if cur else "当前世界幕次：%s"%str(ERA[clampi(cur_era,0,ERA.size()-1)])),"该时代的科技不设硬锁，满足前置即可研究。"])
+ # ===== 底部本国专属特色科技星带（淡金流光星带 + 左侧本国丝绸国旗） =====
+ dpanel(Rect2(126,484,1128,74),Color(0.115,0.105,0.072,0.82),Color(0.95,0.78,0.42,0.58),7,1.2,6,Color(0.95,0.72,0.3,0.12),Vector2.ZERO)
+ dgrad_h(Rect2(131,489,1118,64),Color(0.95,0.74,0.32,0.10),Color(0.30,0.55,0.75,0.05))
+ for k in 14:
+  var sx=180.0+fposmod(time*(14.0+float(k)*2.4)+float(k)*83.0,1060.0)
+  var sy=493.0+fposmod(float(k)*29.0,54.0)
+  var sa=0.16+0.32*(0.5+0.5*sin(time*3.0+float(k)*1.7))
+  draw_circle(Vector2(sx,sy),1.5,Color(1.0,0.88,0.55,sa))
+ draw_silk_banner(132,490,44,64,f)
+ dtxt(NAMES[f],184,497,12.5,Color("fff0cc"),0,true)
+ dtxt("专属科技",184,516,10.5,Color("ffd480"))
+ dtxt("3 项",184,535,9.0,Color("9fb6c0"))
+ inspect_number(Rect2(130,487,132,68),"本国专属特色科技 · "+NAMES[f],["每国 3 项专属科技（T1 / T3 / T5），仅本国可研。","完成本国专属科技可解锁独有兵种、制度与战法，形成不可复制的国家路线。"])
+ # ===== 4 条公共分支的淡色行底带 =====
+ for b in 4:
+  var bc2=_tech_branch_col(b)
+  var ry0=TECH_ROW_Y0+float(b)*TECH_ROW_PITCH
+  dpanel(Rect2(126,ry0-4.0,1128,76.0),Color(bc2.r,bc2.g,bc2.b,0.058),Color(bc2.r,bc2.g,bc2.b,0.16),7,1.0)
+  draw_rect(Rect2(126,ry0-1.0,3.0,64.0),Color(bc2.r,bc2.g,bc2.b,0.80))
+ # ===== 前置能量连线（先画线，卡片覆盖端点；卷轴视口外节点不绘制） =====
+ var all_nodes=tech_tree.nodes_for(f)
+ for nd in all_nodes:
+  var did=str(nd.id)
+  var nd_r=_tech_node_rect(nd)
+  if not _tech_visible(nd_r):continue
+  for rq in nd.req:
+   var rq_id=str(rq)
+   if not tech_tree.by_id.has(rq_id):continue
+   var rn=tech_tree.node(rq_id)
+   if rn.is_empty():continue
+   if int(rn.branch)==4 and int(rn.nation)!=f:continue
+   if not _tech_visible(_tech_node_rect(rn)):continue
+   var pts=_tech_edge_points(rn,nd)
+   var c_done=tech_tree.has(f,did)
+   var c_res=tech_tree.researching(f,did)
+   var p_done=tech_tree.has(f,rq_id)
+   if c_done:
+    draw_flow_line(pts,Color("58e0bb"),false,true)
+   elif c_res:
+    draw_flow_line(pts,Color("ffcf6a"),true,false)
+   elif p_done:
+    draw_polyline(pts,Color(0.95,0.80,0.46,0.62),1.8,true)
+    var pe=pts[pts.size()-1]
+    draw_circle(pe,4.0,Color(1.0,0.82,0.42,0.18))
+    draw_circle(pe,2.2,Color(1.0,0.88,0.55,0.85))
+   else:
+    draw_flow_line(pts,Color(0.38,0.55,0.65,0.50),false,false)
+ # ===== 科技节点卡片 =====
+ for nd in all_nodes:
+  var r=_tech_node_rect(nd)
+  if not _tech_visible(r):continue
+  var hov=r.has_point(mouse)
+  _tech_draw_node(nd,r,f,hov)
+  if hov:inspect_number(r,"科技 · "+str(nd.name),_tech_tip_rows(f,str(nd.id),rate))
+ # ===== 横向时代卷轴滚动条（一屏完整展示 33 项科技时自动隐藏；兼容时代旗跳转与滚轮 / 拖拽接口） =====
+ var tmax=tech_scroll_max()
+ if _tech_scrolling():
+  var trk=TECH_BAR_RECT
+  dtxt("◀ 拖拽 / 滚轮平移 ▶",trk.position.x-10.0,trk.position.y-2.0,9.2,Color("8fb6c4"),2)
+  dpanel(Rect2(trk.position.x,trk.position.y,trk.size.x,trk.size.y),Color(0.02,0.055,0.08,0.96),Color(0.85,0.68,0.40,0.45),4,1.0)
+  var thumb_w=maxf(40.0,trk.size.x*TECH_VIEW.size.x/tech_content_width())
+  var usable=maxf(1.0,trk.size.x-thumb_w)
+  var thumb_x=trk.position.x+usable*clampf(tech_scroll_x/tmax,0.0,1.0)
+  dgrad_h(Rect2(thumb_x+1.0,trk.position.y+1.5,thumb_w-2.0,trk.size.y-3.0),Color("d7a752"),Color("ffe3a3"))
+  draw_rect(Rect2(thumb_x+thumb_w*.5-9.0,trk.position.y+3.0,3.0,2.0),Color("2a1d13"))
+  draw_rect(Rect2(thumb_x+thumb_w*.5-3.0,trk.position.y+3.0,6.0,2.0),Color("2a1d13"))
+  draw_rect(Rect2(thumb_x+thumb_w*.5+5.0,trk.position.y+3.0,3.0,2.0),Color("2a1d13"))
+ # ===== 底部：古龙遗迹学者插画横栏 =====
+ var sb_rect=Rect2(126,562,1128,134)
+ dpanel(sb_rect,Color(0.035,0.105,0.145,0.92),Color("d7ae6280"),8,1.2,8,Color(0,0,0,0.35),Vector2(0,3))
+ draw_ornate_corners(sb_rect,Color("d7ae62b0"),10.0)
+ # 左：高清古龙遗迹神殿图（buildings_sheet 第 8 格）+ 鎏金画框
+ var fr=Rect2(138,572,102,102)
+ dpanel(fr,Color(0.02,0.055,0.08,0.96),Color("d7ae62b0"),6,1.4)
+ draw_circle(Vector2(fr.position.x+51.0,fr.position.y+54.0),43.0,Color(0.32,0.75,0.85,0.10+0.04*sin(time*2.0)))
+ dsheet("buildings",BUILDINGS_TEX,4,2,7,Rect2(fr.position.x+3.0,fr.position.y+4.0,96,96))
+ draw_ornate_corners(fr,Color("d7ae62cc"),7.0)
+ # 学者小人预览（citizens_sheet 第 6 格：绿袍学者）+ 轻微浮动
+ var sp=Vector2(286.0,611.0)
+ draw_circle(sp,30.0,Color(0.04,0.12,0.16,0.92))
+ draw_arc(sp,30.0,0,TAU,32,Color(0.85,0.68,0.40,0.62),1.4,true)
+ draw_arc(sp,33.0,0,TAU,32,Color(0.45,0.85,0.72,0.24+0.12*sin(time*2.2)),1.4,true)
+ var bob=sin(time*2.4)*1.6
+ dpanel(Rect2(sp.x-14.0,sp.y+22.0,28.0,5.0),Color(0,0,0,0.35),Color(0,0,0,0),3,1)
+ dsheet("citizens",CITIZENS_TEX,4,2,5,Rect2(sp.x-28.0,sp.y-33.0+bob,56,56))
+ dtxt("遗迹学者",sp.x,650.0,9.5,Color("a9c3cc"),1)
+ # 中：标题、统计与学界里程碑条
+ dtxt("古龙遗迹学者",312,570,16,Color("fff0cc"),0,true)
+ dtxt("本国成果 %d    世界论文 %d    学界里程碑 %d/3"%[s.results,s.papers,int(s.get("paper_tier",0))],312,594,11.5,JADE)
+ var mx=312.0
+ var my=617.0
+ var mw=252.0
+ dpanel(Rect2(mx,my,mw,7.0),Color(0.02,0.06,0.085,0.95),Color(0.85,0.68,0.4,0.35),4,1)
+ var paper_f=clampf(float(s.papers)/500.0,0.0,1.0)
+ if paper_f>0.01:dgrad_h(Rect2(mx+1.5,my+1.5,maxf(2.0,(mw-3.0)*paper_f),4.0),Color("4fbfa6"),Color("ffd27a"))
+ for mk in [100,250,500]:
+  var tkn=mx+mw*float(mk)/500.0
+  var reached=int(s.papers)>=int(mk)
+  draw_line(Vector2(tkn,my-2.0),Vector2(tkn,my+9.0),Color("fff0cc") if reached else Color("8fa7b3"),1.4)
+  dtxt(str(mk),tkn,my+10.0,8.5,Color("ffd480") if reached else Color("7f97a3"),1)
+ inspect_number(Rect2(308,564,360,62),"古龙遗迹学者",["每名在岗学者每秒提交 1 篇；每 20 篇本国成果获得 1 份证据。","世界论文 100 / 250 / 500 篇触发全提瓦特回响：全国科研 +8% / +16% / +24%，对天理增伤 +6% / +12% / +18%。","地脉共鸣（ele_2）使遗迹学者论文产出 +25%。"])
+ # 派遣操作
  var known=known_ruins()
- if known.is_empty():
-  txt("尚未发现古龙遗迹。亲自前往远离首都的荒野探索，发现后即可在此一键派遣学者。",146,612,14,JADE)
- else:
+ var msg=""
+ if not known.is_empty():
   if ruin_id not in known:ruin_id=known[0]
-  var msg=""
   for u in s.units:
    if u.kind=="scholar" and u.f==s.who and u.target==ruin_id:
     msg="返程中" if u.back else ("研究中 · 每秒 1 篇" if u.p.distance_to(u.dest)<3 else "赶路中")
-  button("cycle_ruin",NAMES[ruin_id]+"遗迹  ›",146,596,150,38,false,false,13)
+  button("cycle_ruin",NAMES[ruin_id]+"遗迹  ›",312,646,156,36,false,false,13)
   var has_city=false
   for cc in homes(s.who):
    if cc.pop>=2:has_city=true
   var can_sp=has_city and me.r[0]>=SCHOLAR_GOLD and msg==""
-  button("tech_scholar","派遣学者  %d 金"%SCHOLAR_GOLD,304,596,186,38,false,true,14,not can_sp)
+  button("tech_scholar","派遣学者  %d 金"%SCHOLAR_GOLD,476,646,196,36,false,true,13,not can_sp)
   if not can_sp:
    var why="已在研究" if msg!="" else ("尚无城市" if not has_city else "金币不足")
-   inspect_number(Rect2(304,596,186,38),"派遣学者",[why,"自动从人口最充裕的己方城市派出（至少保留 1 名居民）。","无地降临者可在友邦市政厅「资助学者」。"])
+   inspect_number(Rect2(476,646,196,36),"派遣学者",[why,"自动从人口最充裕的己方城市派出（至少保留 1 名居民）。","无地降临者可在友邦市政厅「资助学者」。"])
   else:
-   inspect_number(Rect2(304,596,186,38),"派遣学者",["自动从人口最充裕的己方城市派出（至少保留 1 名居民）。","每 20 篇成果得 1 份证据；研究进度可在遗迹页召回。"])
-  button("tech_inspect","进度与召回",498,596,130,38,false,false,13)
-  txt(msg if msg!="" else "选择已发现遗迹后点击「派遣学者」，自动从人口最充裕的己城出人。",644,604,12,DIM)
-  txt("无地降临者仍可前往友邦市政厅「资助学者」。",644,628,12,DIM)
+   inspect_number(Rect2(476,646,196,36),"派遣学者",["自动从人口最充裕的己方城市派出（至少保留 1 名居民）。","每 20 篇成果得 1 份证据；研究进度可在遗迹页召回。"])
+  button("tech_inspect","进度与召回",680,646,124,36,false,false,13)
+ else:
+  dtxt("尚未发现古龙遗迹。亲自前往远离首都的荒野探索，发现后即可在此一键派遣学者。",312,654,12.5,Color("ffd27a"))
+ # 右侧说明 / 当前研究状态
+ var info_x=820.0
+ if known.is_empty():
+  dtxt("尚未发现古龙遗迹。",info_x,576,13,Color("ffd27a"),0,true)
+  dtxt("亲自前往远离首都的荒野探索，发现后即可在此一键派遣学者。",info_x,600,11.5,Color("c4d7de"))
+ else:
+  dtxt("当前研究："+(msg if msg!="" else "未派遣"),info_x,576,12.5,JADE if msg!="" else Color("a9c3cc"),0,true)
+  var hint_lines=wrap_px("选择遗迹后点「派遣学者」，自动从人口最充裕的己城出人；每 20 篇成果得 1 份证据。",424,10.5)
+  for li in mini(2,hint_lines.size()):dtxt(hint_lines[li],info_x,600+li*16,10.5,Color("a9c4d0"))
+  dtxt("无地降临者仍可前往友邦市政厅「资助学者」。",info_x,650,10.5,Color("8aa3af"))
+ paper_mode=false
+
+# ============================ 左侧「国策」→ 钢铁雄心 4 三翼作战室国策树 ============================
+const FOCUS_MOD_LABEL={
+ "gold_mult":"全国税收","food_mult":"粮食产出","wood_mult":"木材产出","ore_mult":"矿石产出",
+ "prod_mult":"全国生产力","build_speed":"建造速度","research_mult":"科研速度","trade_mult":"商贸收益",
+ "growth_mult":"人口增长","mood_day":"每日满意度","crystal_gain":"结晶额外产出",
+ "diplo_mult":"外交好感","affinity_day":"每日好感","ally_atk":"盟军攻击","ally_def":"盟军防御",
+ "awaken_slow":"天理苏醒减缓","abyss_resist":"深渊增速抑制","gnosis_power":"神之心威力","shield_break":"破盾加成",
+ "threat_down":"威胁日减","atk_mult":"全军攻击","def_mult":"全军防御","hp_mult":"全军生命",
+ "train_speed":"训练速度","siege_mult":"攻城伤害","speed_mult":"行军速度",
+ "elite_atk":"精锐攻击","elite_def":"精锐防御","elite_hp":"精锐生命","elite_cap":"精锐编制",
+ "elem_mult":"元素伤害","mastery_flat":"元素精通","defense_flat":"全军防御",
+ "god_power":"神明强度","god_regen":"神明回复","hero_atk":"主角攻击","boss_dmg":"对天理伤害"
+}
+const FOCUS_PCT_KEYS=["gold_mult","food_mult","wood_mult","ore_mult","prod_mult","build_speed","research_mult","trade_mult","growth_mult","diplo_mult","ally_atk","ally_def","atk_mult","def_mult","hp_mult","train_speed","siege_mult","speed_mult","elite_atk","elite_def","elite_hp","elem_mult","god_power","god_regen","hero_atk","boss_dmg"]
+const FOCUS_REWARD_LABEL={"gold":"金币","food":"粮食","wood":"木材","ore":"矿石","crystals":"元素结晶","starlight":"星辉","memories":"记忆碎片","mood":"全国满意度","abyss_delta":"深渊侵蚀","all_affinity":"各国好感","spawn_elite":"国策精锐","unlock_flag":"解锁标记","dragon_return":"归还古龙大权"}
+
+# 每次可选国家 18 项专属国策，固定铺在 6 层 × 7 列内，分为三条战略翼：
+#   左翼 内政与经济（col 0–1）· 中轴 政治与命运道路（col 2–4，含互斥分叉）· 右翼 军事与神明（col 5–6）。
+# 顶部：draw_hero_banner_header 国策统帅横幅（国旗 + 执政神立绘 + 主城剪影 + 当前推进大徽章进度 + 核心加成徽标）。
+const FOCUS_VIEW=Rect2(118,210,1144,490)
+const FOCUS_BANNER=Rect2(120,112,1140,92)
+const FOCUS_COLS=7
+const FOCUS_ROWS=6
+const FOCUS_CARD_W=140.0
+const FOCUS_CARD_H=68.0
+# 默认紧凑六层全览（248/75）；进入纵向卷轴后切换到舒展排版（250/83）并平移 focus_scroll.y（0..33），六层仍全程可见。
+const FOCUS_ROW_Y0=248.0
+const FOCUS_ROW_PITCH=75.0
+const FOCUS_ROW_Y0_WIDE=252.0
+const FOCUS_ROW_PITCH_WIDE=90.0
+const FOCUS_SCROLL_MAX=74.0
+const FOCUS_CLIP_TOP=242.0
+const FOCUS_COL_X=[134.0,284.0,434.0,620.0,806.0,956.0,1106.0]
+const FOCUS_WING_COL=[Color("48cfae"),Color("f0bc5a"),Color("ee6a5e")]
+const FOCUS_WING_TITLE=["内政与经济","政治与命运道路","军事与神明"]
+const FOCUS_WING_SUB=["左翼 · 富国强兵","中轴 · 三路择一","右翼 · 军势神威"]
+const FOCUS_WING_TINT=[Color("2f9a7c"),Color("d9a845"),Color("d05a52")]
+const FOCUS_WING_SIGIL=[4,1,13]
+const FOCUS_WING_TINTS=["e3f1e6","f7edd8","f7e4e0"]
+const FOCUS_WING_SHORT=["内政经济翼","政治道路中轴","军事与神明翼"]
+
+func focus_content_size():return Vector2(FOCUS_VIEW.size.x,FOCUS_ROW_Y0_WIDE+float(FOCUS_ROWS-1)*FOCUS_ROW_PITCH_WIDE+FOCUS_CARD_H-FOCUS_VIEW.position.y)
+func _focus_scroll_limit():return 74.0
+func focus_scroll_max():return Vector2(0.0,_focus_scroll_limit())
+func clamp_focus_scroll():
+ focus_scroll=Vector2(0.0,clampf(focus_scroll.y,0.0,_focus_scroll_limit()))
+ return focus_scroll
+func _focus_scrolling():return focus_scroll.y>0.01 or focus_drag
+
+func _focus_card_rect(nd,_scroll=null):
+ var col=clampi(int(nd.get("col",0)),0,FOCUS_COLS-1)
+ var row=clampi(int(nd.get("row",0)),0,FOCUS_ROWS-1)
+ var sc=focus_scroll.y if _scroll==null else float(_scroll.y)
+ var wide=_focus_scrolling()
+ var y0=FOCUS_ROW_Y0_WIDE if wide else FOCUS_ROW_Y0
+ var pitch=FOCUS_ROW_PITCH_WIDE if wide else FOCUS_ROW_PITCH
+ return Rect2(FOCUS_COL_X[col],y0+float(row)*pitch-sc,FOCUS_CARD_W,FOCUS_CARD_H)
+
+# 只有完整落在作战室视口内的国策节点才绘制/命中；纵向拖拽时上/下层依次进出视口，不溢出面板。
+func _focus_visible(r):
+ return r.position.x>=FOCUS_VIEW.position.x-0.6 and r.end.x<=FOCUS_VIEW.end.x+0.6 and r.position.y>=FOCUS_CLIP_TOP-0.6 and r.end.y<=FOCUS_VIEW.end.y+0.6
+
+# 国策节点徽章槽位：按翼别 / 路线 / 层级映射到 tech_emblems 16 槽，复用鎏金彩绘圆徽。
+func _focus_emblem(nd):
+ var route=int(nd.get("route",0))
+ if route>0:
+  if route==1:return 2
+  if route==2:return 8
+  return 14
+ var wing=int(nd.get("wing",0))
+ var row=int(nd.get("row",0))
+ if wing==0:return [0,4,6,3,1,5][clampi(row,0,5)]
+ if wing==2:return [5,11,10,14,13,15][clampi(row,0,5)]
+ return 1 if row==0 else 6
+
+func _focus_link_points(pr,tr):
+ var x0=pr.position.x+pr.size.x*.5
+ var y0=pr.position.y+66.0
+ var x1=tr.position.x+tr.size.x*.5
+ var y1=tr.position.y-4.0
+ if absf(x0-x1)<1.0:return PackedVector2Array([Vector2(x0,y0),Vector2(x1,y1)])
+ var ym=(y0+y1)*.5 if y1-y0<=24.0 else y1-6.0
+ return PackedVector2Array([Vector2(x0,y0),Vector2(x0,ym),Vector2(x1,ym),Vector2(x1,y1)])
+
+func _focus_effect_text(eff,limit=99):
+ var parts=[]
+ for k in FOCUS_MOD_LABEL:
+  if not eff.has(k):continue
+  var v=float(eff[k])
+  if absf(v)<0.0001:continue
+  var label=str(FOCUS_MOD_LABEL[k])
+  if k in FOCUS_PCT_KEYS:
+   if absf(v)>=0.1 and absf(v-roundf(v))<0.04 and k in ["defense_flat","mastery_flat"]:
+    parts.append("%s %+d"%[label,roundi(v)])
+   elif k in ["elite_cap","crystal_gain"]:
+    parts.append("%s %+d"%[label,roundi(v)])
+   else:
+    var pct=roundi(v*100.0)
+    parts.append("%s %s%d%%"%[label,"+" if pct>=0 else "",pct])
+  else:
+   if k in ["elite_cap","crystal_gain","affinity_day"]:
+    parts.append("%s %+d"%[label,roundi(v)])
+   elif absf(v-roundf(v))<0.05:
+    parts.append("%s %+d"%[label,roundi(v)])
+   else:
+    parts.append("%s %+.1f"%[label,v])
+  if parts.size()>=limit:break
+ return "  ·  ".join(parts)
+
+func _focus_reward_text(oc):
+ var parts=[]
+ for k in ["gold","food","wood","ore","crystals","starlight"]:
+  if oc.has(k) and int(oc[k])!=0:
+   parts.append("%s +%d"%[FOCUS_REWARD_LABEL[k],int(oc[k])])
+ if oc.has("memories") and int(oc.memories)!=0:parts.append("记忆碎片 +%d"%int(oc.memories))
+ if oc.has("mood") and absf(float(oc.mood))>0.001:parts.append("全国满意度 %+d"%roundi(float(oc.mood)))
+ if oc.has("all_affinity") and absf(float(oc.all_affinity))>0.001:parts.append("各国好感 %+d"%roundi(float(oc.all_affinity)))
+ if oc.has("abyss_delta") and absf(float(oc.abyss_delta))>0.001:parts.append("深渊侵蚀 %+d"%roundi(float(oc.abyss_delta)))
+ if oc.has("dragon_return") and int(oc.dragon_return)>0:parts.append("归还古龙大权")
+ if oc.has("spawn_elite"):
+  var se=oc.spawn_elite
+  if typeof(se)==TYPE_DICTIONARY:
+   parts.append("国策精锐 ×%d（Lv.%d · %s）"%[int(se.get("n",1)),int(se.get("level",5)),str(se.get("tag","精锐"))])
+  else:parts.append("国策精锐 ×%d"%int(se))
+ if oc.has("unlock_flag"):
+  var fl=oc.unlock_flag
+  var n=fl.size() if typeof(fl)==TYPE_ARRAY else 1
+  parts.append("解锁国策标记 ×%d"%n)
+ return "  ·  ".join(parts) if not parts.is_empty() else "无"
+
+func _focus_cond_text(cond):
+ if typeof(cond)!=TYPE_DICTIONARY or cond.is_empty():return ""
+ var out=[]
+ for k in cond:
+  match str(k):
+   "min_cities":out.append("至少 %d 座城市"%int(cond[k]))
+   "min_era":out.append("进入第 %d 幕（%s）"%[int(cond[k])+1,str(ERA[clampi(int(cond[k]),0,ERA.size()-1)])])
+   "min_allies":out.append("至少 %d 个盟友"%int(cond[k]))
+   "min_tech":out.append("完成至少 %d 项科技"%int(cond[k]))
+   "min_days":out.append("坚持到第 %d 日"%int(cond[k]))
+   "min_gnosis":out.append("持有至少 %d 枚神之心"%int(cond[k]))
+   "min_papers":out.append("世界论文 ≥ %d"%int(cond[k]))
+   "max_abyss":out.append("深渊侵蚀 ≤ %d%%"%int(cond[k]))
+   "min_memories":out.append("记忆碎片 ≥ %d"%int(cond[k]))
+   "min_pop":out.append("总人口 ≥ %d"%int(cond[k]))
+   "flag":out.append("需要标记 "+str(cond[k]))
+ return "、".join(out)
+
+func _focus_tip_rows(f,id):
+ var nd=focus_tree.node(f,id)
+ if nd.is_empty():return []
+ var st=focus_tree.state(f,id)
+ var cur_id=str(focus_tree.current(f))
+ var cur=focus_tree.node(f,cur_id) if cur_id!="" else {}
+ var rows=[]
+ match st:
+  "done":rows.append("状态：✓ 已完成（永久加成与奖励均已生效）")
+  "active":rows.append("状态：推进中 · %d%% · 剩余约 %d 日"%[roundi(focus_tree.progress(f)*100.0),focus_tree.days_left(f)])
+  "exclusive":
+   var cf=focus_tree.conflict(f,id)
+   rows.append("状态：⚔ 互斥锁死（已走「%s」，本道路永久关闭）"%str(focus_tree.node(f,cf).get("name",cf)))
+  "locked":
+   var ms=focus_tree.missing(f,id)
+   var cb=focus_tree.cond_block(f,id)
+   if not ms.is_empty():rows.append("状态：前置未满 · 需先完成："+"、".join(ms))
+   elif cb!="":rows.append("状态：条件未满 · "+cb)
+   else:rows.append("状态：未满足开启条件")
+  _:
+   rows.append("状态：○ 可选 · 点击开始推进（无需金币，与科研并行）")
+   if cur_id!="":rows.append("提示：当前正推进「%s」，需完成或中止后才能启动下一项。"%str(cur.get("name","")))
+ rows.append("机制："+str(nd.get("desc","")))
+ rows.append("永久加成："+_focus_effect_text(nd.get("effects",{})))
+ rows.append("一次性奖励："+_focus_reward_text(nd.get("on_complete",{})))
+ rows.append("推进耗时：%d 日（%d 秒）  ·  第 %d 层  ·  %s"%[int(nd.get("days",0)),int(nd.get("days",0))*int(DAY),int(nd.get("row",0))+1,FOCUS_WING_SHORT[clampi(int(nd.get("wing",0)),0,2)]])
+ var req=nd.get("req",[])
+ if not req.is_empty():
+  var names=[]
+  for rid in req:names.append(str(focus_tree.node(f,str(rid)).get("name",rid))+("（已完成）" if focus_tree.has(f,str(rid)) else "（未完成）"))
+  rows.append("前置国策："+" + ".join(names))
+ var mut=nd.get("mutex",[])
+ if not mut.is_empty():
+  var mn=[]
+  for mid in mut:
+   var mnode=focus_tree.node(f,str(mid))
+   var mstat="已完成 · 已锁死本项" if focus_tree.has(f,str(mid)) else ("推进中" if cur_id==str(mid) else "未选择")
+   mn.append(str(mnode.get("name",mid))+"（"+mstat+"）")
+  rows.append("⚔ 互斥道路（择一后其余永久锁死）："+" / ".join(mn))
+ var ct=_focus_cond_text(nd.get("cond",{}))
+ if ct!="":rows.append("额外条件："+ct)
+ rows.append("「"+str(nd.get("flavor",""))+"」")
+ return rows
+
+# 核心加成徽标列：汇总已完成国策的百分比类永久修正，取绝对值最大的前 max_n 项。
+func _focus_bonus_chips(f,max_n=4):
+ var sums={}
+ for id in focus_tree.done(f):
+  var nd=focus_tree.node(f,id)
+  var eff=nd.get("effects",{})
+  for k in eff:
+   var v=float(eff[k])
+   if absf(v)<=0.0001:continue
+   sums[k]=float(sums.get(k,0.0))+v
+ var out=[]
+ for k in FOCUS_PCT_KEYS:
+  if not sums.has(k):continue
+  var v=float(sums[k])
+  var pct=roundi(v*100.0)
+  if pct==0:continue
+  out.append([str(FOCUS_MOD_LABEL.get(k,k))+" %+d%%"%pct,absf(v)])
+ out.sort_custom(func(a,b):return float(a[1])>float(b[1]))
+ var res=[]
+ for i in mini(max_n,out.size()):res.append(out[i][0])
+ return res
+
+# 互斥分支：红金双向锁链 + 中央圆盾「⚔ 互斥」锁徽。
+func _draw_mutex_chain(x1,x2,cy,decided):
+ var xm=(x1+x2)*.5
+ var red=Color("8a2a26") if decided else Color("d24a3e")
+ var gold=Color("c9a45c") if decided else Color("ffd27a")
+ var pulse=0.5+0.5*sin(time*4.6)
+ # 红金底线与外晕
+ draw_line(Vector2(x1,cy),Vector2(x2,cy),Color(red.r,red.g,red.b,0.34),6.0,true)
+ draw_line(Vector2(x1,cy-3.2),Vector2(x2,cy-3.2),Color(red.r,red.g,red.b,0.84),1.2,true)
+ draw_line(Vector2(x1,cy+3.2),Vector2(x2,cy+3.2),Color(red.r,red.g,red.b,0.84),1.2,true)
+ draw_line(Vector2(x1,cy),Vector2(x2,cy),Color(gold.r,gold.g,gold.b,0.92),1.8,true)
+ # 双向箭头
+ draw_colored_polygon(PackedVector2Array([Vector2(x1,cy),Vector2(x1+10.0,cy-6.0),Vector2(x1+10.0,cy+6.0)]),gold)
+ draw_colored_polygon(PackedVector2Array([Vector2(x2,cy),Vector2(x2-10.0,cy-6.0),Vector2(x2-10.0,cy+6.0)]),gold)
+ # 锁链环节
+ var span=x2-x1-34.0
+ if span>40.0:
+  var links=maxi(2,int(span/26.0))
+  for k in range(1,links):
+   var lx=x1+17.0+span*float(k)/float(links)
+   if absf(lx-xm)<36.0:continue
+   draw_circle(Vector2(lx,cy),4.2,Color(0.20,0.06,0.07,0.95))
+   draw_arc(Vector2(lx,cy),4.2,0,TAU,14,gold,1.5,true)
+   draw_circle(Vector2(lx,cy),1.3,gold.lightened(0.3))
+ # 中央圆盾「⚔ 互斥」锁徽
+ var bw=46.0
+ var bh=24.0
+ var pr=Rect2(xm-bw*.5,cy-bh*.5,bw,bh)
+ dpanel(pr,Color("3c1216"),Color(gold.r,gold.g,gold.b,0.80+0.18*pulse),12,1.6,5,Color(0.85,0.25,0.18,0.26+0.16*pulse),Vector2.ZERO)
+ # 盾顶尖角与铆钉
+ draw_colored_polygon(PackedVector2Array([Vector2(xm-5.0,pr.position.y),Vector2(xm,pr.position.y-5.0),Vector2(xm+5.0,pr.position.y)]),gold)
+ mark(pr.position.x+8.0,cy,gold,2.0)
+ mark(pr.end.x-8.0,cy,gold,2.0)
+ dtxt("⚔ 互斥",xm,cy-5.2,10.0,Color("ffe6a6"),1,true,Color(0,0,0,0.5))
+
+func _focus_draw_node(nd,r,f,hovered):
+ var id=str(nd.get("id",""))
+ var st=focus_tree.state(f,id)
+ var wing=int(nd.get("wing",0))
+ var x=r.position.x
+ var y=r.position.y
+ var w=r.size.x
+ var wcol=FOCUS_WING_COL[clampi(wing,0,2)]
+ var ec=Color(FLAG[clampi(f,0,7)])
+ var pulse=0.5+0.5*sin(time*4.6+float(nd.get("row",0))*0.8)
+ var ecp=Vector2(x+w*.5,y+21.0)
+ # ---- 上半部：居中悬浮的 52×52 立体徽章（国色金属外框 + 顶部宝石光点） ----
+ if st=="done":draw_circle(ecp,31.0,Color(0.28,0.86,0.72,0.18))
+ elif st=="active":draw_circle(ecp,33.0,Color(1.0,0.80,0.36,0.16+0.10*pulse))
+ elif st=="available":draw_circle(ecp,30.0,Color(wcol.r,wcol.g,wcol.b,0.13+0.05*pulse))
+ var tint=Color.WHITE
+ if st=="locked":tint=Color(0.40,0.44,0.50,0.58)
+ elif st=="exclusive":tint=Color(0.58,0.32,0.32,0.55)
+ var ring_c=Color(ec.r,ec.g,ec.b,0.95) if st in ["done","active","available"] else Color(0.30,0.42,0.50,0.70)
+ draw_circle(ecp,29.0,Color(0.035,0.085,0.115,0.97))
+ draw_arc(ecp,27.2,0,TAU,40,Color(0.02,0.05,0.07,0.92),4.0,true)
+ draw_arc(ecp,27.2,0,TAU,40,ring_c,2.2,true)
+ draw_arc(ecp,27.2,PI*0.86,PI*1.42,10,Color(1,0.96,0.82,0.62 if st in ["done","active","available"] else 0.22),1.4,true)
+ var gem_c=wcol if st in ["done","active","available"] else Color(0.42,0.52,0.58,0.8)
+ draw_circle(ecp+Vector2(0,-29.0),4.4,Color(gem_c.r,gem_c.g,gem_c.b,0.32+0.12*pulse))
+ draw_circle(ecp+Vector2(0,-29.0),2.4,gem_c.lightened(0.25))
+ draw_circle(ecp+Vector2(-0.8,-29.8),1.0,Color(1,1,1,0.78))
+ draw_tech_emblem(_focus_emblem(nd),ecp,48.0,tint)
+ if st=="done":
+  draw_arc(ecp,28.6,0,TAU,40,Color(0.40,0.92,0.78,0.95),1.8,true)
+  draw_arc(ecp,31.0,0,TAU,40,Color(1.0,0.86,0.52,0.68),1.0,true)
+ elif st=="active":
+  var prg=clampf(focus_tree.progress(f),0.0,1.0)
+  draw_arc(ecp,30.2,0,TAU,40,Color(0.03,0.08,0.11,0.88),3.6,true)
+  draw_arc(ecp,30.2,-PI/2,-PI/2+TAU*clampf(prg,0.03,1.0),40,Color("ffe08a"),3.4,true)
+  var ra=time*2.8
+  draw_arc(ecp,33.0,ra,ra+1.2,12,Color(1.0,0.96,0.80,0.9),2.0,true)
+ # ---- 下半部：雕花金属铭牌（国策名 + 耗时天数小标 + 底部定位色条） ----
+ var pl=Rect2(x+4.0,y+32.0,w-8.0,34.0)
+ var pl_bg=Color("0d2732")
+ var pl_bd=Color("3a5a68")
+ var nc=Color("c7d6dc")
+ var strip=wcol
+ if st=="done":
+  pl_bg=Color("0c3533");pl_bd=Color("55d9b6");nc=Color("a8f5e2");strip=Color("55d9b6")
+ elif st=="active":
+  pl_bg=Color("132f3c");pl_bd=Color("ffd684");nc=Color("fff0cc");strip=Color("ffd684")
+ elif st=="available":
+  pl_bg=Color("123a49") if hovered else Color("0f3140")
+  pl_bd=Color("ffe3a3") if hovered else Color("c99e54")
+  nc=Color("fff4e0")
+ elif st=="exclusive":
+  pl_bg=Color("2a1318");pl_bd=Color("a8403c");nc=Color("caa0a0");strip=Color("8a3434")
+ var sh_sz=0
+ var sh_c=Color(0,0,0,0)
+ if st=="active":
+  sh_sz=4;sh_c=Color(1.0,0.80,0.36,0.26+0.14*pulse)
+ elif st=="done":
+  sh_sz=4;sh_c=Color(0.25,0.80,0.68,0.20)
+ dpanel(pl,pl_bg,pl_bd,5,1.8 if (st=="active" or (st=="available" and hovered)) else 1.2,sh_sz,sh_c,Vector2(0,1))
+ draw_line(Vector2(pl.position.x+6.0,pl.position.y+1.6),Vector2(pl.end.x-6.0,pl.position.y+1.6),Color(1,1,1,0.16),1.0)
+ # 底部定位色条（在研时为亮金进度条）
+ if st=="active":
+  var prg2=clampf(focus_tree.progress(f),0.0,1.0)
+  draw_rect(Rect2(pl.position.x+2.0,pl.end.y-4.5,pl.size.x-4.0,2.6),Color(0.03,0.08,0.10,0.9))
+  draw_rect(Rect2(pl.position.x+2.0,pl.end.y-4.5,maxf(2.0,(pl.size.x-4.0)*prg2),2.6),Color("ffcf6a"))
+ else:
+  draw_rect(Rect2(pl.position.x+4.0,pl.end.y-4.0,pl.size.x-8.0,2.4),Color(strip.r,strip.g,strip.b,0.88 if st in ["done","available"] else 0.42))
+ # 国策名（居中偏左，给右侧天数小标让位）+ 耗时天数小标
+ var nm=str(nd.get("name",""))
+ var days_lb="%d日"%int(nd.get("days",0))
+ var nsz=fit_txt(nm,w-46.0,11.0,8.5)
+ dtxt(nm,x+w*.5-7.0,y+49.0,nsz,nc,1,true,Color(0,0,0,0.62))
+ dtxt(days_lb,pl.end.x-7.0,y+51.2,8.2,Color("ffd480") if st in ["done","active","available"] else Color("70889a"),2,false,Color(0,0,0,0.5))
+ # 状态角标
+ if st=="done":
+  var bc1=ecp+Vector2(21.0,13.0)
+  draw_circle(bc1,7.0,Color("164b44"))
+  draw_arc(bc1,7.0,0,TAU,18,Color("6fe6cb"),1.5,true)
+  dtxt("✓",bc1.x,bc1.y-4.0,9.0,Color("d6fff4"),1,false,Color(0,0,0,0.0))
+ elif st=="exclusive":
+  var bc2=ecp+Vector2(21.0,13.0)
+  draw_circle(bc2,7.0,Color("3a1418"))
+  draw_arc(bc2,7.0,0,TAU,18,Color("d05a52"),1.4,true)
+  dtxt("✕",bc2.x,bc2.y-4.2,8.6,Color("ffc9c2"),1,false,Color(0,0,0,0.0))
+ if st=="available":hot.append([r,"focus_start:"+id])
+
+func focus_tree_view():
+ wide_frame("国家国策   /   "+NAMES[s.who],14)
+ paper_mode=false
+ var f=clampi(s.who,0,7)
+ focus_scroll=clamp_focus_scroll()
+ var cur_id=str(focus_tree.current(f))
+ var cur=focus_tree.node(f,cur_id) if cur_id!="" else {}
+ var done_n=focus_tree.count(f)
+ var total_n=18
+ # ===== 顶部国策统帅横幅（丝绸国旗 + 执政神全身立绘 + 主城剪影 + 黄铜四角 + 奶金标题） =====
+ var bn=FOCUS_BANNER
+ draw_hero_banner_header(bn,f,NAMES[f]+" · "+ELE[f]+"之国","国家国策  ·  已完成 %d / %d  ·  第 %d 日"%[done_n,total_n,floori(s.t/DAY)+1])
+ # 横幅右侧内嵌：当前推进国策大徽章进度卡 + 核心加成徽标列
+ var ov=Rect2(bn.position.x+bn.size.x-468.0,bn.position.y+8.0,452.0,bn.size.y-16.0)
+ dpanel(ov,Color(0.02,0.065,0.095,0.84),Color(0.85,0.68,0.40,0.46),6,1.0)
+ var ec=Vector2(ov.position.x+34.0,ov.position.y+37.0)
+ var pls=0.5+0.5*sin(time*4.0)
+ if cur_id!="":
+  var prg=clampf(focus_tree.progress(f),0.0,1.0)
+  draw_circle(ec,31.0,Color(1.0,0.80,0.36,0.12+0.08*pls))
+  draw_circle(ec,28.5,Color(0.035,0.09,0.13,0.96))
+  draw_tech_emblem(_focus_emblem(cur),ec,52.0)
+  draw_arc(ec,28.8,0,TAU,40,Color(0.03,0.09,0.13,0.9),3.4,true)
+  draw_arc(ec,28.8,-PI/2.0,-PI/2.0+TAU*clampf(prg,0.03,1.0),40,Color("ffd87a"),3.2,true)
+  var ep=ec+Vector2(cos(-PI/2.0+TAU*prg),sin(-PI/2.0+TAU*prg))*28.8
+  draw_circle(ep,3.2,Color("fff4d0"))
+  dtxt("%d%%"%roundi(prg*100.0),ec.x,ov.position.y+69.0,8.2,Color("ffe3a3"),1)
+ else:
+  draw_circle(ec,29.0,Color(0.05,0.13,0.17,0.95))
+  draw_arc(ec,28.6,0,TAU,40,Color(0.50,0.62,0.68,0.50),1.8,true)
+  draw_tech_emblem(6,ec,48.0,Color(0.55,0.62,0.70,0.70))
+ # 当前推进文本 + 亮金进度条 + 中止按钮
+ var tx=ov.position.x+72.0
+ if cur_id!="":
+  dtxt("当前推进  ·  "+str(cur.get("name","")),tx,ov.position.y+7.0,11.2,Color("ffe3a3"),0,true)
+  var prg2=clampf(focus_tree.progress(f),0.0,1.0)
+  var bar_x=tx
+  var bar_y=ov.position.y+26.0
+  var bar_w=184.0
+  dpanel(Rect2(bar_x,bar_y,bar_w,9.0),Color(0.02,0.05,0.08,0.95),Color(0.85,0.68,0.40,0.42),4,1.0)
+  if prg2>0.01:dgrad_h(Rect2(bar_x+1.5,bar_y+1.5,maxf(2.0,(bar_w-3.0)*prg2),6.0),Color("ffbe4d"),Color("ffe9ad"))
+  for k in range(1,4):draw_line(Vector2(bar_x+bar_w*k/4.0,bar_y),Vector2(bar_x+bar_w*k/4.0,bar_y+9.0),Color(0.05,0.10,0.14,0.55),1.0)
+  dtxt("%d%%  ·  剩余约 %d 日 / 共 %d 日"%[roundi(prg2*100.0),focus_tree.days_left(f),int(cur.get("days",1))],tx,ov.position.y+40.0,9.3,Color("d9c79e"))
+  button("focus_cancel","中止",tx+192.0,ov.position.y+21.0,42,25,false,false,11)
+  inspect_number(Rect2(tx+192.0,ov.position.y+21.0,42,25),"中止当前国策",["中止后当前国策已投入的进度作废。","互斥分叉一旦选定并推进，另一方将永久锁死。"])
+ else:
+  dtxt("尚未推进国策",tx,ov.position.y+7.0,11.8,Color("ffe3a3"),0,true)
+  dtxt("点击「可选」节点开始推进 · 与科研并行、无需金币",tx,ov.position.y+25.0,9.3,Color("b9cad2"))
+  dtxt("完成国策可获得永久加成与一次性奖励。",tx,ov.position.y+41.0,9.3,Color("8fa7b3"))
+ # 右侧：已解锁国策核心加成徽标列
+ var bx=ov.position.x+318.0
+ draw_line(Vector2(bx-9.0,ov.position.y+7.0),Vector2(bx-9.0,ov.end.y-7.0),Color(0.85,0.68,0.40,0.34),1.0)
+ dtxt("核心加成 %d 项"%done_n,bx,ov.position.y+4.5,9.3,Color("ffd480"),0,true)
+ var chips=_focus_bonus_chips(f,4)
+ if chips.is_empty():
+  dtxt("完成国策后在此",bx,ov.position.y+20.0,8.8,Color("8fa7b3"))
+  dtxt("汇总永久加成徽标",bx,ov.position.y+34.0,8.8,Color("8fa7b3"))
+ else:
+  var cx2=bx
+  var cy2=ov.position.y+24.5
+  for i in chips.size():
+   var cw_=dtw(chips[i],8.4)+12.0
+   if cx2+cw_>ov.end.x-4.0:
+    cx2=bx
+    cy2+=17.0
+   if cy2>ov.end.y-6.0:break
+   dchip(chips[i],cx2,cy2,Color("e0b25a"),8.4,0,false,Color("ffecc0"))
+   cx2+=cw_+4.0
+ # ===== 三翼分区作战室底板 =====
+ var board=FOCUS_VIEW
+ dpanel(board,Color("07161f"),Color("d7ae6278"),8,1.2,10,Color(0,0,0,0.46),Vector2(0,4))
+ var bin=board.grow(-3.0)
+ dgrad_v(bin,Color("0a1e2a"),Color("07151d"))
+ # 作战室战术网格
+ for gx in range(150,1256,48):draw_line(Vector2(gx,214),Vector2(gx,695),Color(0.55,0.72,0.82,0.032),1.0)
+ for gy in range(220,696,48):draw_line(Vector2(122,gy),Vector2(1258,gy),Color(0.55,0.72,0.82,0.032),1.0)
+ # 三翼底板：左 翡翠金底晕 / 中 皇家暖金深蓝底晕 / 右 微绯红玄铁底晕
+ var wing_rects=[Rect2(126,214,302,482),Rect2(430,214,520,482),Rect2(952,214,304,482)]
+ var wing_bases=[Color(0.035,0.145,0.128,0.88),Color(0.085,0.095,0.155,0.92),Color(0.155,0.062,0.07,0.88)]
+ for wi in 3:
+  var wr=wing_rects[wi]
+  var wt=FOCUS_WING_TINT[wi]
+  dpanel(wr,wing_bases[wi],Color(wt.r,wt.g,wt.b,0.46),7,1.0)
+  dgrad_h(Rect2(wr.position.x+2.0,wr.position.y+2.0,wr.size.x-4.0,24.0),Color(wt.r,wt.g,wt.b,0.44),Color(wt.r,wt.g,wt.b,0.10))
+  # 顶栏徽记 + 翼名
+  draw_circle(Vector2(wr.position.x+21.0,226.0),11.0,Color(0.03,0.08,0.11,0.88))
+  draw_arc(Vector2(wr.position.x+21.0,226.0),11.0,0,TAU,20,Color(wt.r,wt.g,wt.b,0.92),1.4,true)
+  sigil(int(FOCUS_WING_SIGIL[wi]),wr.position.x+21.0,226.0,15)
+  dtxt(str(FOCUS_WING_TITLE[wi]),wr.position.x+39.0,219.0,13.5,Color("fff0cc"),0,true)
+  dtxt(str(FOCUS_WING_SUB[wi]),wr.end.x-10.0,220.0,10.0,Color(wt.r*0.5+0.5,wt.g*0.5+0.46,wt.b*0.5+0.42,0.95),2)
+  draw_line(Vector2(wr.position.x+6.0,238.0),Vector2(wr.end.x-6.0,238.0),Color(wt.r,wt.g,wt.b,0.58),1.2,true)
+  draw_ornate_corners(wr,Color(0.85,0.70,0.42,0.58),8.0)
+ var nodes=focus_tree.tree_for(f)
+ # ===== 前置拓扑连线（先画线，再画节点；req 与 req_any 严格接入；视口外节点不绘制） =====
+ for nd in nodes:
+  var did=str(nd.get("id",""))
+  var tr=_focus_card_rect(nd)
+  if not _focus_visible(tr):continue
+  var c_st=focus_tree.state(f,did)
+  var links=[]
+  for rid in nd.get("req",[]):links.append([str(rid),false])
+  for rid in nd.get("req_any",[]):links.append([str(rid),true])
+  for lk in links:
+   var rq_id=str(lk[0])
+   var pn=focus_tree.node(f,rq_id)
+   if pn.is_empty():continue
+   var pr=_focus_card_rect(pn)
+   if not _focus_visible(pr):continue
+   var pts=_focus_link_points(pr,tr)
+   var p_done=focus_tree.has(f,rq_id)
+   var is_any=bool(lk[1])
+   if c_st=="done":
+    draw_flow_line(pts,Color("58e0bb") if not is_any else Color("7fe6d0"),false,true)
+   elif c_st=="active":
+    draw_flow_line(pts,Color("ffcf6a"),true,false)
+   elif p_done:
+    draw_polyline(pts,Color(0.95,0.80,0.46,0.68) if not is_any else Color(0.82,0.66,0.44,0.46),2.0,true)
+    var pe=pts[pts.size()-1]
+    draw_circle(pe,4.0,Color(1.0,0.82,0.42,0.18))
+    draw_circle(pe,2.3,Color(1.0,0.88,0.55,0.9))
+   else:
+    draw_flow_line(pts,Color(0.40,0.56,0.66,0.50) if not is_any else Color(0.45,0.52,0.62,0.30),false,false)
+ # ===== 互斥分支：红金双向锁链 + 中央圆盾「⚔ 互斥」锁徽 =====
+ var row2=[]
+ for nd in nodes:
+  if int(nd.get("row",0))==2 and int(nd.get("route",0))>0:row2.append(nd)
+ row2.sort_custom(func(a,b):return int(a.get("col",0))<int(b.get("col",0)))
+ for k in range(row2.size()-1):
+  var na=row2[k]
+  var nb=row2[k+1]
+  var ra=_focus_card_rect(na)
+  var rb=_focus_card_rect(nb)
+  if not _focus_visible(ra) or not _focus_visible(rb):continue
+  var cy=ra.position.y+21.0
+  var ax=ra.position.x+ra.size.x*.5+31.0
+  var bxm=rb.position.x+rb.size.x*.5-31.0
+  if bxm-ax<30.0:continue
+  var decided=focus_tree.has(f,str(na.get("id",""))) or focus_tree.has(f,str(nb.get("id",""))) or str(na.get("id",""))==cur_id or str(nb.get("id",""))==cur_id
+  _draw_mutex_chain(ax,bxm,cy,decided)
+ # ===== HOI4 立体国策节点 =====
+ for nd in nodes:
+  var r=_focus_card_rect(nd)
+  if not _focus_visible(r):continue
+  var hit=Rect2(r.position.x-3.0,r.position.y-10.0,r.size.x+6.0,80.0)
+  var hov=hit.has_point(mouse)
+  _focus_draw_node(nd,r,f,hov)
+  if hov:inspect_number(hit,"国策 · "+str(nd.get("name","")),_focus_tip_rows(f,str(nd.get("id",""))))
+ # ===== 纵向作战卷轴滚动条（卷轴浏览时显示右侧细金轨；一屏全览时自动隐藏） =====
+ if _focus_scrolling():
+  var ftrack=Rect2(1257.0,218.0,4.0,474.0)
+  dpanel(ftrack,Color(0.02,0.05,0.075,0.85),Color(0.85,0.68,0.40,0.30),2,1.0)
+  var fth=474.0*FOCUS_VIEW.size.y/(FOCUS_VIEW.size.y+_focus_scroll_limit())
+  var fty=218.0+(474.0-fth)*clampf(focus_scroll.y/_focus_scroll_limit(),0.0,1.0)
+  dgrad_v(Rect2(1257.0,fty,4.0,fth),Color("ffe3a3"),Color("c99a45"))
+ paper_mode=false
 
 # ============================ 左侧「军队」→ 全国军务（征募与雇佣 / 现役军令） ============================
 func army_desk():
@@ -877,10 +2118,10 @@ func army_desk():
   army_view()
   return
  wide_frame("全国军务   /   征募与雇佣",13)
+ _ornate_canvas(Rect2(118,110,1144,592))
  paper_mode=false
- txt("国库  %d 金"%me.r[0],540,78,15,GOLD,2)
- resource_tip(0,Rect2(400,62,150,32))
- paper_mode=true
+ dtxt("国库  %d 金"%me.r[0],548,78,13.0,GOLD,2,true)
+ resource_tip(0,Rect2(420,62,140,32))
  drawer_header_btn(DRAWER_WIDE,"army_tab0","征募与雇佣",202,140,true,false,14)
  drawer_header_btn(DRAWER_WIDE,"army_tab1","现役军令",62,132,false,false,14)
  recruit_view()
@@ -922,76 +2163,114 @@ func recruit_cities():
  return arr
 
 func recruit_view():
+ paper_mode=false
  var kinds=[10,11,12]
  var unames=["正规步兵","正规弓兵","雇佣步兵"]
  var roles=["近战 · 前排承伤","远程 · 可配元素箭","即刻到岗 · 不占人口"]
- # 上半区：3 张横排兵种卡
+ var stats=[[74,84,34],[80,50,38],[70,62,66]]
+ var scol=[Color("57d6b6"),Color("7fb8f5"),Color("f0a44e")]
+ # ===== 上半区：3 张兵种招募卡（阵营丝绸竖旗底 + 放大高清兵种立绘 + 攻/防/维护 3 项图标属性条） =====
  for i in 3:
   var kind=int(kinds[i])
-  var x=130+i*372
-  var y=124
-  var r=Rect2(x,y,356,138)
+  var x=130.0+float(i)*376.0
+  var y=120.0
+  var r=Rect2(x,y,364,160)
   hot.append([r,"army_kind:"+str(kind)])
   var sel=army_kind==kind
-  card(x,y,356,138,"paper_card_sel" if sel else ("paper_card_hover" if r.has_point(mouse) else "paper_card"))
-  if sel:draw_rect(Rect2(x+3,y+3,350,132),Color("0f5f5c"),false,2.0)
-  if kind==12:sigil(13,x+36,y+40,32)
-  else:soldier(s.who,kind-10,Vector2(x+38,y+92),1.12)
-  txt(unames[i],x+68,y+30,18,GOLD if sel else JADE,0,true)
-  txt(roles[i],x+68,y+52,12,DIM)
-  var lines=[]
+  var hov=r.has_point(mouse)
+  var sc=scol[i]
+  if sel:
+   var pls=0.5+0.5*sin(time*3.6)
+   dpanel(r,Color(sc.r*0.16,sc.g*0.16,sc.b*0.16,0.96),Color("ffe08a"),8,2.0,8,Color(1.0,0.80,0.36,0.18+0.12*pls),Vector2(0,1))
+  else:
+   dpanel(r,Color("14313f") if hov else Color("0e2634"),Color("e0ba6c") if hov else Color(0.85,0.68,0.40,0.34),8,1.2 if hov else 1.0)
+  # 阵营丝绸竖旗底
+  draw_silk_banner(x+8.0,y+7.0,56.0,146.0,s.who)
+  # 放大高清兵种立绘（troops_sheet 82px，轻微浮动呼吸；雇佣兵用 props_hd 愚人众立绘）
+  var bob=sin(time*2.2+float(i)*1.1)*1.6
+  var sp_c=Vector2(x+36.0,y+82.0+bob)
+  draw_set_transform(Vector2(sp_c.x,sp_c.y+38.0),0,Vector2(1.0,0.32))
+  draw_circle(Vector2.ZERO,27.0,Color(0,0,0,0.42))
+  draw_set_transform(Vector2.ZERO)
+  draw_circle(sp_c,37.0,Color(sc.r,sc.g,sc.b,0.14))
+  draw_arc(sp_c,37.0,0,TAU,30,Color(sc.r,sc.g,sc.b,0.58),1.5,true)
+  draw_arc(sp_c,40.0,0,TAU,30,Color("d7ae62aa"),1.0,true)
+  if kind==12:dsheet("props_hd",PROPS_HD_TEX,4,2,6,Rect2(sp_c.x-41.0,sp_c.y-41.0,82,82))
+  else:dsheet("troops",TROOPS_TEX,8,2,(0 if kind==10 else 8)+clampi(s.who,0,7),Rect2(sp_c.x-41.0,sp_c.y-41.0,82,82))
+  # 文本区
+  var tx=x+76.0
+  dtxt(unames[i],tx,y+10.0,18.0,Color("ffe08a") if sel else Color("fff2d8"),0,true)
+  dtxt(roles[i],tx,y+34.0,10.8,Color("b6cdd8"))
+  # 攻 / 防 / 维护 3 项小图标属性条
+  var rows=[["攻",13,stats[i][0],Color("ee6a5e")],["防",7,stats[i][1],Color("57d6b6")],["维",0,stats[i][2],Color("ffd27a")]]
+  for k in 3:
+   var ry=y+54.0+float(k)*20.0
+   sigil(int(rows[k][1]),tx+8.0,ry+6.0,15)
+   dtxt(str(rows[k][0]),tx+19.0,ry-0.5,10.0,Color("a9c4d0"))
+   var bw=150.0
+   dpanel(Rect2(tx+34.0,ry+2.0,bw,8.0),Color(0.02,0.055,0.08,0.95),Color(0.85,0.68,0.40,0.25),4,1.0)
+   var frac=float(rows[k][2])/100.0
+   if frac>0.01:
+    var rc=Color(rows[k][3])
+    dgrad_h(Rect2(tx+35.5,ry+3.5,maxf(2.0,bw*frac-3.0),5.0),Color(rc.r*0.62,rc.g*0.62,rc.b*0.62),rc)
+   dtxt(str(rows[k][2]),tx+34.0+bw+6.0,ry-0.5,9.5,Color("e8dcc4"))
+  var cost_line=""
+  var sub_line=""
   if kind==12:
-   lines=["造价 90 金  ·  不占人口，立刻到岗驻防","维护 6 金 3 粮 / 日  ·  占 1 个驻军名额"]
+   cost_line="造价 90 金 · 立刻到岗 · 占 1 驻军名额"
+   sub_line="维护 6 金 3 粮 / 日 · 不享 Lv.5 精锐词条；可在友邦兵营随行雇佣"
   else:
    var cost=expense(kind)
-   lines=["造价 %d 金 / %d 粮 / %d 木 / %d 矿  ·  消耗 1 人口"%[cost[0],cost[1],cost[2],cost[3]],"维护 3 金 3 粮 / 日  ·  "+("近战定位" if kind==10 else "远程定位（可配元素箭）")]
-  for li in lines.size():
-   if kind==12:txt(lines[li],x+16,y+80+li*20,12,PAPER)
-   else:txt(lines[li],x+62,y+79+li*20,11,PAPER)
-  var el=wrap_px(("不享 Lv.5 精锐词条；可在友邦兵营随行雇佣。" if kind==12 else "Lv.5 精锐："+battle.elite_name(s.who)+"（"+battle.elite_desc(s.who)+"）"),320,11)
-  txt(el[0],x+16,y+122,11,JADE)
-  inspect_number(r,unames[i],lines+[el[0]])
- # 汇总条
+   cost_line="造价 %d金 / %d粮 / %d木 / %d矿 · 消耗 1 人口"%[cost[0],cost[1],cost[2],cost[3]]
+   sub_line="维护 3 金 3 粮 / 日 · Lv.5 精锐："+battle.elite_name(s.who)+"（"+battle.elite_desc(s.who)+"）"
+  var csz=fit_txt(cost_line,282,10.0,8.6)
+  dtxt(cost_line,tx,y+120.0,csz,Color("e8dcc4"))
+  var ssz=fit_txt(sub_line,282,9.6,8.0)
+  dtxt(sub_line,tx,y+138.0,ssz,Color("8ff0d6"))
+  inspect_number(r,unames[i],["维护 "+(("6 金 3 粮 / 日" if kind==12 else "3 金 3 粮 / 日")+"  ·  "+roles[i]),cost_line,sub_line])
+ # ===== 汇总条 =====
  var payroll=trade.ledger(s.who)
  var cnt=troops(s.who).size()
- card(130,276,1120,36,"paper_soft")
- txt("全国现役  %d 队"%cnt,146,294,14,JADE,0,true)
- txt("日军饷  %d 金"%int(payroll.army+payroll.merc),300,294,14,GOLD)
- txt("日军粮  %d 粮"%int(cnt*3),470,294,14,GOLD)
- inspect_number(Rect2(130,276,430,36),"全国军务汇总",["正规军每日 3 金，雇佣兵每日 6 金；每名士兵每日消耗 3 粮。","训练与建造可同时进行；训练速度受兵营等级、军事要塞方针与军阵操典影响。"])
+ dpanel(Rect2(130,288,1116,34),Color(0.035,0.10,0.14,0.92),Color(0.85,0.68,0.40,0.45),6,1.0)
+ sigil(13,148,305,18)
+ dtxt("全国现役  %d 队"%cnt,162,298.5,12.5,JADE,0,true)
+ dtxt("日军饷  %d 金"%int(payroll.army+payroll.merc),310,298.5,12.0,Color("ffd27a"))
+ dtxt("日军粮  %d 粮"%int(cnt*3),472,298.5,12.0,Color("ffd27a"))
+ inspect_number(Rect2(130,288,430,34),"全国军务汇总",["正规军每日 3 金，雇佣兵每日 6 金；每名士兵每日消耗 3 粮。","训练与建造可同时进行；训练速度受兵营等级、军事要塞方针与军阵操典影响。"])
  var landless=homes(s.who).is_empty()
  if landless:
-  txt("尚未建国：可前往星渡城和平接管建国，或在友邦城市兵营随行雇佣。",600,294,12,JADE)
-  button("capital","前往星渡城建国",1110,279,132,30,false,true,12)
+  dtxt("尚未建国：可前往星渡城和平接管建国，或在友邦城市兵营随行雇佣。",612,299.5,10.5,JADE)
+  button("capital","前往星渡城建国",1102,291,136,28,false,true,12)
  else:
-  txt("已选兵种：%s"%unames[kinds.find(army_kind)],600,294,14,PAPER)
-  txt("点击下方城市行按钮下单",1236,294,12,DIM,2)
- # 下半区：选择目标城市（支持翻页）
+  dtxt("已选兵种：%s"%unames[maxi(0,kinds.find(army_kind))],616,298.5,12.0,Color("fff2d8"),0,true)
+  dtxt("点击下方城市行按钮下单",1232,299.5,10.5,Color("a9c4d0"),2)
+ # ===== 下半区：选择目标城市（支持翻页） =====
  var cities=recruit_cities()
- txt("目标城市  ·  兵营 / 驻军名额 / 在训 / 可用人口 / 预计耗时",132,336,12,DIM)
+ dtxt("目标城市  ·  兵营 / 驻军名额 / 在训 / 可用人口 / 预计耗时",132,330,10.8,Color("a9c4d0"))
  var pages=maxi(1,ceili(cities.size()/7.0))
  recruit_page=clampi(recruit_page,0,pages-1)
  for i in 7:
   var n=recruit_page*7+i
   if n>=cities.size():break
   var c=cities[n]
-  var y=350+i*42
-  var row=Rect2(130,y,1120,37)
-  card(130,y,1120,37,"paper_card_hover" if row.has_point(mouse) and c.f==s.who else "item")
-  if c.idx==army_focus_city:draw_rect(Rect2(131,y+.5,1118,36),Color("d9a441"),false,2.0)
-  draw_rect(Rect2(133,y+8,3,21),colour(c.f))
-  txt(CAPS[c.idx],146,y+19,14,JADE if c.f==s.who else PAPER,0,true)
-  txt("兵营 Lv.%d"%c.build[5],276,y+19,12,DIM)
-  txt("名额 %d / %d"%[slots_used(c),beds(c)],390,y+19,13,PAPER)
-  txt("在训 %d"%[pending(c,10)+pending(c,11)],522,y+19,12,DIM)
-  txt("人口 %d"%c.pop,622,y+19,13,PAPER)
+  var y=346+float(i)*42.0
+  var row=Rect2(130.0,y,1140.0,37.0)
+  var hov=row.has_point(mouse) and c.f==s.who
+  dpanel(row,Color("14313f") if hov else Color("0c2330"),Color("e0ba6c") if c.idx==army_focus_city else (Color(0.85,0.68,0.40,0.36) if hov else Color(0.85,0.68,0.40,0.22)),6,1.6 if c.idx==army_focus_city else 1.0)
+  draw_rect(Rect2(133,y+7,3,23),colour(c.f))
+  _draw_city_thumb(c,Rect2(141,y+6,26,26))
+  dtxt(CAPS[c.idx],176,y+11.0,12.5,JADE if c.f==s.who else Color("fff2d8"),0,true)
+  dtxt("兵营 Lv.%d"%c.build[5],276,y+12.0,10.8,Color("a9c4d0"))
+  dtxt("名额 %d / %d"%[slots_used(c),beds(c)],384,y+11.5,11.5,Color("e8dcc4"))
+  dtxt("在训 %d"%[pending(c,10)+pending(c,11)],512,y+12.0,10.8,Color("a9c4d0"))
+  dtxt("人口 %d"%c.pop,608,y+11.5,11.5,Color("e8dcc4"))
   var eta=recruit_eta(c,army_kind)
-  txt("立刻到岗" if army_kind==12 else ("约 %d 秒"%eta if eta>0 else "—"),722,y+19,13,JADE)
-  var btn=Rect2(1084,y+3,156,31)
+  dtxt("立刻到岗" if army_kind==12 else ("约 %d 秒"%eta if eta>0 else "—"),700,y+11.5,11.5,JADE)
+  var btn=Rect2(1096,y+3,162,31)
   if c.f==s.who:
    var block=recruit_block(c,army_kind)
    var label="在此雇佣" if army_kind==12 else "在此训练"
-   button(("rec_hire:" if army_kind==12 else "rec_train:%d:"%army_kind)+str(c.idx),label,1084,y+3,156,31,false,army_kind!=12,13,block!="")
+   button(("rec_hire:" if army_kind==12 else "rec_train:%d:"%army_kind)+str(c.idx),label,1096,y+3,162,31,false,army_kind!=12,12.5,block!="")
    if block!="":inspect_number(btn,label+"  ·  条件不足",[block])
    else:
     if army_kind==12:inspect_number(btn,"在此雇佣  ·  "+CAPS[c.idx],["立刻到岗驻防，不占人口，花费 90 金。","每日维护 6 金、3 粮；占 1 个驻军名额。"])
@@ -1001,19 +2280,20 @@ func recruit_view():
    if c.build[5]<1:eblock="需要先建兵营"
    elif slots_used(c)>=beds(c):eblock="驻军名额已满（%d/%d）"%[slots_used(c),beds(c)]
    elif me.r[0]<MERC_PRICE:eblock="金币不足（需 %d）"%MERC_PRICE
-   elif roster_army().size()>=FOLLOW_LIMIT:eblock="随从部队已满（%d 队）"%FOLLOW_LIMIT
-   button("rec_escort:"+str(c.idx),"随行雇佣 90 金",1084,y+3,156,31,false,false,12,eblock!="")
+   elif roster_army().size()>=follow_limit(s.who):eblock="随从部队已满（%d 队）"%follow_limit(s.who)
+   button("rec_escort:"+str(c.idx),"随行雇佣 90 金",1096,y+3,162,31,false,false,12,eblock!="")
    if eblock!="":inspect_number(btn,"随行雇佣  ·  条件不足",[eblock])
    else:inspect_number(btn,"随行雇佣  ·  "+CAPS[c.idx],["不扣当地人口，占当地 1 个驻军名额，花费 90 金。","立刻加入随从编队并跟随主角。"])
  if cities.is_empty():
-  card(130,350,1120,140,"paper_card")
-  txt("暂无可征募的城市。",690,406,16,DIM,1)
-  if landless:txt("前往星渡城和平接管建国，或靠近友邦城市兵营按 F 使用随行雇佣。",690,440,13,JADE,1)
- # 翻页
- if recruit_page>0:button("army_cpage:"+str(recruit_page-1),"上一页",984,652,110,32,false,false,13)
- if recruit_page<pages-1:button("army_cpage:"+str(recruit_page+1),"下一页",1104,652,110,32,false,false,13)
- txt("第 %d / %d 页"%[recruit_page+1,pages],940,668,12,DIM,1)
- txt("训练与建造可同时进行；悬停按钮可查看预计耗时与拦截原因。",132,660,12,DIM)
+  dpanel(Rect2(130,346,1140,140),Color("0b2230"),Color(0.85,0.68,0.40,0.45),8,1.0)
+  dtxt("暂无可征募的城市。",700,398,15.0,Color("ffe6b0"),1,true)
+  if landless:dtxt("前往星渡城和平接管建国，或靠近友邦城市兵营按 F 使用随行雇佣。",700,432,11.5,JADE,1)
+ # 翻页与提示
+ if recruit_page>0:button("army_cpage:"+str(recruit_page-1),"上一页",1004,650,110,30,false,false,12)
+ if recruit_page<pages-1:button("army_cpage:"+str(recruit_page+1),"下一页",1124,650,110,30,false,false,12)
+ dtxt("第 %d / %d 页"%[recruit_page+1,pages],964,659,10.5,Color("a9c4d0"),1)
+ dtxt("训练与建造可同时进行；悬停按钮可查看预计耗时与拦截原因。",132,659,10.5,Color("8aa3af"))
+ paper_mode=false
 
 func scholar_controls(c,y0=282):
  card(130,y0,624,102,"paper_card")
@@ -1376,12 +2656,10 @@ func site_view():
  var p=world(mouse)
  var err=site_error(c,p)
  var scale_=clampf(zoom*1.09,.4,3.54)
- var tint=Color(.12,.55,2.7,.83)
- var tex=small if plot_kind==2 else tiles
- var size_=48 if plot_kind==2 else 64
- var z=scale_*(1.16 if plot_kind==2 else .87)
- var corner=Vector2(24,42) if plot_kind==2 else Vector2(32,54)
- draw_texture_rect_region(tex,Rect2(mouse-corner*z,Vector2.ONE*size_*z),Rect2(plot_kind*size_,0,size_,size_),tint)
+ var tint=Color(.45,.88,1.25,.85) if err=="" else Color(1.25,.42,.42,.82)
+ var bslot={0:0,1:1,2:2,3:3,4:4,5:5,7:6}.get(plot_kind,-1)
+ if bslot>=0:draw_building_hd(bslot,mouse,64.0*scale_,tint)
+ else:tile(plot_kind,mouse,scale_*.87)
  draw_circle(mouse,27*zoom,Color("2784ff42"))
  ring(mouse,27*zoom,Color("99e5ff") if err=="" else RED)
  var label=towns.land_name(towns.soil(p),p)+towns.bonus(plot_kind,towns.soil(p)) if err=="" else err
@@ -1639,20 +2917,22 @@ func dismissal_panel():
  button("close","取消",330,480,288,44)
  if count+hires>0:button("dismiss_yes","确认解散 %d 人"%(count+hires),646,480,292,44,false,true)
 
-const SIDE_ENTRIES=[["v:cities","城  市",8],["v:build","建  造",9],["v:army","军  队",13],["v:science","科  研",10],["v:talents","人  才",15],["v:foreign","外  交",12]]
+const SIDE_ENTRIES=[["v:cities","城  市",8],["v:build","建  造",9],["v:army","军  队",13],["v:science","科  研",10],["v:focus","国  策",14],["v:talents","人  才",15],["v:foreign","外  交",12]]
 const SIDE_PANEL=RAIL_RECT
 const SIDE_EXTRA=[["world","局势 V",31],["overview","全图 M",6],["tab3","纪事 L",3],["tab4","手册 H",4],["journal","见闻",28]]
 
 func side_menu_rects():
+ # 7 项主入口：35px 行高 × 40px 行距，y=92..367，全部稳落 SIDE_PANEL 内。
  var arr=[]
  for j in SIDE_ENTRIES.size():
-  arr.append(Rect2(12,94+j*42,82,36))
+  arr.append(Rect2(12,92+j*40,82,35))
  return arr
 
 func side_extra_rects():
+ # 5 项次入口：36px 行高 × 44px 行距，y=382..594，底部留 18px 安全边距。
  var arr=[]
  for j in SIDE_EXTRA.size():
-  arr.append(Rect2(12,362+j*40,82,34))
+  arr.append(Rect2(12,382+j*44,82,36))
  return arr
 
 func side_active_key():
@@ -1661,6 +2941,7 @@ func side_active_key():
   23,0,8:return "v:build"
   2:return "v:army"
   32:return "v:science"
+  34:return "v:focus"
   7:return "v:talents"
   1,25:return "v:foreign"
   31:return "world"
@@ -1688,7 +2969,7 @@ func side_menu():
   button(e[0],"      "+e[1],r.position.x,r.position.y,r.size.x,r.size.y,on,false,13)
   sigil(int(e[2]),r.position.x+17,r.position.y+18,20)
   if on:draw_rect(Rect2(r.position.x+3,r.position.y+8,3,r.size.y-16),Color("ffe08a"))
- draw_rect(Rect2(14,352,78,1),Color("cfa86066"))
+ draw_rect(Rect2(14,374,78,1),Color("cfa86066"))
  var erects=side_extra_rects()
  for j in SIDE_EXTRA.size():
   var e=SIDE_EXTRA[j]
@@ -1921,156 +3202,304 @@ func story_offer_panel():
  txt("按 1 出售 / 2 拒绝；抉择期间时间暂停。",640,466,12,DIM,1)
  txt("当前：联盟神心 %d/7 · 己方神心 %d/7 · 古龙印记 %d/7"%[story.count_alliance(),story.count_player(),story.dragon_count()],640,492,12,JADE,1)
 
+func _draw_medal(cx,cy,col,sigil_idx,size=18.0):
+ draw_circle(Vector2(cx,cy),size*.56,Color(col.r,col.g,col.b,0.24))
+ draw_circle(Vector2(cx,cy),size*.46,Color(col.r*0.30,col.g*0.30,col.b*0.30,0.96))
+ draw_arc(Vector2(cx,cy),size*.49,0,TAU,22,col,1.8,true)
+ sigil(sigil_idx,cx,cy,size*.64)
+
+# 深渊侵蚀度仪表盘：0..100% 精致刻度 + 35%/70% 警戒红线 + 分段色带 + 菱形游标。
+func _draw_abyss_gauge(x,y,w,h,val):
+ var seg=[Color("3fae92"),Color("f0b04a"),Color("d8504a")]
+ dpanel(Rect2(x,y,w,h),Color(0.02,0.05,0.075,0.96),Color(0.85,0.68,0.40,0.50),h*.5,1.2)
+ var zones=[[0.0,0.35,Color(0.25,0.72,0.60,0.20)],[0.35,0.70,Color(0.94,0.68,0.28,0.16)],[0.70,1.0,Color(0.85,0.30,0.28,0.22)]]
+ for z in zones:
+  draw_rect(Rect2(x+2.0+w*float(z[0])+1.0,y+2.0,maxf(1.0,w*(float(z[1])-float(z[0]))-2.0),h-4.0),z[2])
+ var frac=clampf(float(val)/100.0,0.0,1.0)
+ if frac>0.005:
+  var c0=seg[0].lerp(seg[1],clampf(frac/0.5,0.0,1.0)) if frac<0.5 else seg[1].lerp(seg[2],clampf((frac-0.5)/0.4,0.0,1.0))
+  dgrad_h(Rect2(x+2.0,y+2.0,maxf(2.0,(w-4.0)*frac),h-4.0),c0.darkened(0.28),c0.lightened(0.12))
+  draw_line(Vector2(x+6.0,y+3.2),Vector2(x+2.0+(w-4.0)*frac-4.0,y+3.2),Color(1,1,1,0.28),1.4,true)
+ for k in range(0,101,10):
+  var tx=x+2.0+(w-4.0)*float(k)/100.0
+  var major=(k%20==0)
+  draw_line(Vector2(tx,y+h+1.0),Vector2(tx,y+h+(6.0 if major else 3.5)),Color(0.9,0.8,0.62,0.62 if major else 0.34),1.2)
+ # 35% / 70% 警戒红线
+ for warn in [[0.35,Color("ff6b5e")],[0.70,Color("ff4a44")]]:
+  var wx=x+2.0+(w-4.0)*float(warn[0])
+  var wc=Color(warn[1])
+  draw_line(Vector2(wx,y-5.0),Vector2(wx,y+h+7.0),Color(wc.r,wc.g,wc.b,0.32),5.0,true)
+  draw_line(Vector2(wx,y-5.0),Vector2(wx,y+h+7.0),wc,1.8,true)
+  draw_colored_polygon(PackedVector2Array([Vector2(wx,y-10.0),Vector2(wx-4.5,y-3.0),Vector2(wx+4.5,y-3.0)]),wc)
+ var vx=x+2.0+(w-4.0)*frac
+ var vc=seg[0] if frac<0.35 else (seg[1] if frac<0.70 else seg[2])
+ draw_circle(Vector2(vx,y+h*.5),h*.80,Color(vc.r,vc.g,vc.b,0.26))
+ mark(vx,y+h*.5,Color("fff6e0"),h*.74)
+ mark(vx,y+h*.5,vc.darkened(0.06),h*.54)
+ mark(vx-h*.10,y+h*.5-h*.14,Color(1,1,1,0.85),h*.16)
+
+# 神之心元素晶石：己持→金辉脉冲 / 盟友→翡翠环 / 归还古龙→青龙光纹 / 失落→暗红裂隙。
+func _draw_gnosis_crystal(cx,cy,size,ec,state,pulse):
+ var hw=size*.52
+ var hh=size*.62
+ var top=Vector2(cx,cy-hh)
+ var bot=Vector2(cx,cy+hh)
+ var lf=Vector2(cx-hw,cy-hh*.12)
+ var rt=Vector2(cx+hw,cy-hh*.12)
+ var mid=Vector2(cx,cy+hh*.10)
+ var lit=ec.lightened(0.32)
+ var dim=ec.darkened(0.42)
+ if state=="own":
+  var gl=0.55+0.45*pulse
+  draw_circle(Vector2(cx,cy),size*1.02,Color(1.0,0.82,0.40,0.12+0.10*gl))
+  draw_circle(Vector2(cx,cy),size*.76,Color(1.0,0.88,0.55,0.10+0.08*gl))
+  draw_arc(Vector2(cx,cy),size*.90,0,TAU,28,Color(1.0,0.86,0.48,0.55+0.35*gl),1.8,true)
+ elif state=="ally":
+  draw_arc(Vector2(cx,cy),size*.90,0,TAU,28,Color(0.42,0.92,0.78,0.88),2.0,true)
+  draw_arc(Vector2(cx,cy),size*1.05,-0.6,0.6,10,Color(0.70,1.0,0.90,0.78),1.4,true)
+  draw_arc(Vector2(cx,cy),size*1.05,PI-0.6,PI+0.6,10,Color(0.70,1.0,0.90,0.78),1.4,true)
+ elif state=="dragon":
+  draw_arc(Vector2(cx,cy),size*.92,0,TAU,28,Color(0.36,0.84,0.92,0.88),1.8,true)
+  draw_arc(Vector2(cx,cy),size*1.08,time*1.4,time*1.4+2.0,14,Color(0.62,0.95,1.0,0.88),1.6,true)
+  draw_arc(Vector2(cx,cy),size*1.08,time*1.4+PI,time*1.4+PI+2.0,14,Color(0.62,0.95,1.0,0.88),1.6,true)
+ elif state=="lost":
+  draw_circle(Vector2(cx,cy),size*.92,Color(0.55,0.12,0.18,0.24))
+  draw_arc(Vector2(cx,cy),size*.92,0,TAU,24,Color(0.86,0.26,0.30,0.78),1.4,true)
+ var ct=lit.lerp(Color.WHITE,0.12) if state!="lost" else Color(0.42,0.22,0.26)
+ var cm=ec if state!="lost" else Color(0.40,0.18,0.22)
+ var cb=dim if state!="lost" else Color(0.20,0.08,0.10)
+ draw_colored_polygon(PackedVector2Array([top,rt,mid,lf]),ct)
+ draw_colored_polygon(PackedVector2Array([mid,rt,bot,lf]),cb)
+ draw_colored_polygon(PackedVector2Array([top,rt,mid]),cm)
+ draw_colored_polygon(PackedVector2Array([top,lf,mid]),cm.lightened(0.16))
+ draw_colored_polygon(PackedVector2Array([rt,bot,mid]),cb.darkened(0.12))
+ draw_colored_polygon(PackedVector2Array([lf,bot,mid]),cb)
+ draw_polyline(PackedVector2Array([top,rt,bot,lf,top]),Color(1,0.95,0.85,0.55 if state!="lost" else 0.28),1.1,true)
+ draw_line(top,mid,Color(1,1,1,0.38),1.0,true)
+ draw_line(lf,rt,Color(1,1,1,0.18),1.0,true)
+ draw_circle(Vector2(cx-size*.16,cy-size*.24),maxf(1.0,size*.12),Color(1,1,1,0.78 if state!="lost" else 0.25))
+ if state=="lost":
+  draw_line(lf,rt,Color(1.0,0.46,0.40,0.88),1.6,true)
+  draw_polyline(PackedVector2Array([top+Vector2(1.0,-2.5),Vector2(cx+1.5,cy),bot+Vector2(-1.0,2.5)]),Color(0.10,0.03,0.05,0.92),1.6,true)
+
 func world_panel():
  drawer_frame(DRAWER_NARROW,"世界局势",11)
  drawer_header_btn(DRAWER_NARROW,"world_tab0","神心与深渊",194,116,world_page==0,false,13)
  drawer_header_btn(DRAWER_NARROW,"world_tab1","七国危机",62,124,world_page>=1,false,13)
- drawer_sheet(DRAWER_NARROW)
+ _ornate_canvas(Rect2(118,110,648,592))
+ paper_mode=false
  if world_page==2:
   crisis_detail_body()
   return
  if world_page==1:
   crisis_list_body()
   return
- # ---- 左列：深渊侵蚀度 ----
  var ab=story.abyss()
  var tier=story.abyss_tier()
- var open=story.open_abyss_dens()
+ var open_d=story.open_abyss_dens()
  var cleared=story.abyss_cleared()
  var seals=mini(3,int(s.get("seals",0)))
  var dg=story.dragon_count()
  var pressure=float(s.get("abyss_pressure",0.0))
- txt("深渊侵蚀度",132,128,16,GOLD,0,true)
- txt("%d%%"%roundi(ab),132,156,30,RED if tier>=1 else JADE,0,true)
- pill(story.abyss_tier_name(),232,164,RED if tier>=2 else (GOLD if tier==1 else JADE),12,0)
- bar(132,192,292,8,ab/100.0,RED if tier>=1 else JADE)
+ # ===== 左列：深渊侵蚀度仪表盘（淡紫暗纹底卡 + 35%/70% 警戒红线） =====
+ var lc=Rect2(130,116,302,446)
+ dpanel(lc,Color("0d1322"),Color(0.58,0.45,0.82,0.55),8,1.2,8,Color(0.25,0.15,0.45,0.22),Vector2(0,2))
+ draw_circle(Vector2(lc.end.x-46.0,lc.position.y+64.0),76.0,Color(0.36,0.22,0.62,0.16))
+ draw_circle(Vector2(lc.end.x-46.0,lc.position.y+64.0),48.0,Color(0.20,0.10,0.42,0.22))
+ for k in 3:
+  draw_arc(Vector2(lc.end.x-46.0,lc.position.y+64.0),22.0+float(k)*11.0,time*0.5+float(k),time*0.5+float(k)+3.4,18,Color(0.62,0.42,0.92,0.14),1.2,true)
+ draw_ornate_corners(lc,Color(0.72,0.58,0.90,0.62),9.0)
+ dtxt("深渊侵蚀度",146,125,14.5,Color("efe4ff"),0,true)
+ dchip(story.abyss_tier_name(),420,136,Color("e0605a") if tier>=2 else (Color("ffd27a") if tier==1 else Color("6fe6cb")),10.5,2,tier>=1,Color("1a0c0c") if tier>=1 else Color("0e2a2a"))
+ dtxt("%d%%"%roundi(ab),146,150,40,Color("ff8f80") if tier>=1 else Color("8ff2d8"),0,true)
+ dtxt("当前侵蚀度 · 每 30 秒为 1 日",258,178,9.8,Color("b9a9d6"))
+ _draw_abyss_gauge(146,210,270,20,ab)
+ dtxt("0",146,240,8.2,Color("8f84a8"))
+ dtxt("35%",146+270*.35,240,8.2,Color("ff8f80"),1)
+ dtxt("70%",146+270*.70,240,8.2,Color("ff6b5e"),1)
+ dtxt("100%",416,240,8.2,Color("8f84a8"),2)
  var dlt=story.abyss_delta()
- txt("每日变化  %+.2f%%/日"%dlt,132,218,13,GOLD if dlt<=0.0 else PAPER)
- txt("来源：深渊传送门 %d 座 +%.2f%% · 危机压力 +%.2f%%"%[open,0.06*open,pressure],132,238,11,DIM)
- txt("稳固：已清传送门 %d 座 -%.2f%% · 天钉 %d/3 -%.2f%%"%[cleared,0.05*cleared,seals,0.08*seals],132,256,11,DIM)
- txt("　　　古龙印记 %d 枚 -%.2f%%"%[dg,0.03*dg],132,274,11,DIM)
- box(132,294,292,1,RIM)
- txt("≥35%  地脉紊乱：全图粮食 -10%，兽境猎犬袭城",132,314,12,RED if tier>=1 else DIM)
- txt("≥70%  深渊大潮：深渊使徒率魔潮冲击各国边境",132,334,12,RED if tier>=2 else DIM)
- box(132,354,292,1,RIM)
- txt("天理苏醒节奏 ×%.2f · 约第 %d 日进入终局"%[float(s.get("awaken_factor",1.0)),ceili(story.awaken_limit()/DAY)],132,374,13,GOLD)
- txt("清剿传送门、封印天钉、归还古龙大权可降低侵蚀。",132,396,12,DIM)
- txt("侵蚀越高，终局越可能面对「深渊大潮 + 四执政」夹击。",132,414,12,DIM)
- txt("按 Esc 关闭 · 顶部切换「七国危机」",132,444,12,DIM)
- txt("在「七国危机」中查看并发危机与驰援。",132,462,12,DIM)
- if bool(s.get("endless",false)) and int(s.era)==3 and not bool(s.get("endless_final",false)):
-  button("endless_final","迎接终局（无尽模式）",132,492,230,34,false,true,13)
-  inspect_number(Rect2(132,492,230,34),"无尽模式 · 迎接终局",["关闭天理倒计时后不会自动进入终幕；点击后立刻推进至第 4 幕并开始终局决战。"])
- # ---- 右列：神之心 ----
- txt("神之心",446,128,16,GOLD,0,true)
- txt("联盟 %d/7 · 己方 %d/7"%[story.count_alliance(),story.count_player()],754,130,11,DIM,2)
+ dtxt("每日变化  %+.2f%% / 日"%dlt,146,254,11.8,Color("ffd27a") if dlt<=0.0 else Color("ffe8dc"),0,true)
+ dtxt("来源：深渊传送门 %d 座 +%.2f%% · 危机压力 +%.2f%%"%[open_d,0.06*open_d,pressure],146,274,9.8,Color("c4b8dc"))
+ dtxt("稳固：已清传送门 %d 座 -%.2f%% · 天钉 %d/3 -%.2f%%"%[cleared,0.05*cleared,seals,0.08*seals],146,290,9.8,Color("c4b8dc"))
+ dtxt("　　　古龙印记 %d 枚 -%.2f%%"%[dg,0.03*dg],146,306,9.8,Color("c4b8dc"))
+ ddivider(146,416,321,Color(0.72,0.58,0.90,0.42),true)
+ dtxt("≥35%  地脉紊乱：全图粮食 -10%，兽境猎犬袭城",146,330,10.2,Color("ffa093") if tier>=1 else Color("a99cc4"))
+ dtxt("≥70%  深渊大潮：深渊使徒率魔潮冲击各国边境",146,348,10.2,Color("ff8a7e") if tier>=2 else Color("a99cc4"))
+ ddivider(146,416,368,Color(0.72,0.58,0.90,0.42),true)
+ dtxt("天理苏醒节奏 ×%.2f · 约第 %d 日进入终局"%[float(s.get("awaken_factor",1.0)),ceili(story.awaken_limit()/DAY)],146,380,11.0,Color("ffe6b0"),0,true)
+ dtxt("侵蚀越高，终局越可能面对「深渊大潮 + 四执政」夹击。",146,398,9.6,Color("b9a9d6"))
+ ddivider(146,416,418,Color(0.72,0.58,0.90,0.42),false)
+ dtxt("稳固地脉 · 降低侵蚀增速",146,428,10.5,Color("c7b6f0"),0,true)
+ dtxt("· 清剿深渊传送门：每座 −0.05% / 日",146,446,9.6,Color("b9a9d6"))
+ dtxt("· 封印寒天之钉：每枚 −0.08% / 日（上限 3 枚）",146,462,9.6,Color("b9a9d6"))
+ dtxt("· 归还古龙大权：每枚 −0.03% / 日（上限 7 枚）",146,478,9.6,Color("b9a9d6"))
+ dtxt("· 科技「星渊屏障」与国策可抑制侵蚀增速",146,494,9.6,Color("b9a9d6"))
+ dtxt("· 「七国危机」中化解/驰援可消除危机压力",146,510,9.6,Color("b9a9d6"))
+ # ===== 右列：7 枚神之心晶石槽 + 三条终局路线勋章 =====
+ var rc=Rect2(442,116,312,446)
+ dpanel(rc,Color("091c28"),Color("d7ae6278"),8,1.2,8,Color(0,0,0,0.35),Vector2(0,2))
+ draw_ornate_corners(rc,Color("d7ae62b0"),9.0)
+ dtxt("神之心",456,126,14.5,Color("fff0cc"),0,true)
+ dtxt("联盟 %d/7 · 己方 %d/7"%[story.count_alliance(),story.count_player()],740,130,10.0,Color("b9cad2"),2)
+ var pulse=0.5+0.5*sin(time*3.2)
  for i in 7:
-  var y=152+i*28
-  var h=story.holder(i)
+  var y=148.0+float(i)*29.0
+  var hh=story.holder(i)
+  var elc=colour(i)
+  var slot=Rect2(450,y,296,26)
   var stt=""
-  var sc=DIM
-  if story.dragon_returned(i):
-   stt="已归还古龙";sc=JADE
-  elif h==s.who:
-   stt="己方持有";sc=GOLD
-  elif h==9:
-   stt="失落";sc=RED
-  elif h>=0 and h<7:
-   var al=story.holder_allied(h)
-   stt=NAMES[h]+(" · 联盟" if al else "");sc=JADE if al else PAPER
-  else:stt=story.holder_name(h)
-  draw_circle(Vector2(452,y),4.0,colour(i))
-  txt("%s · %s之神之心"%[NAMES[i],story.ELE_NAMES[i]],464,y,13,colour(i))
-  txt(stt,754,y,11,sc,2)
- box(446,350,308,1,RIM)
+  var sc=Color("b9cad2")
+  var state="other"
+  if story.dragon_returned(i):stt="已归还古龙";sc=Color("77e5c7");state="dragon"
+  elif hh==s.who:stt="己方持有";sc=Color("ffd27a");state="own"
+  elif hh==9:stt="失落";sc=Color("ff8a80");state="lost"
+  elif hh>=0 and hh<7:
+   var al=story.holder_allied(hh)
+   stt=NAMES[hh]+(" · 联盟" if al else "");sc=Color("8ff0d6") if al else Color("e8dcc4");state="ally" if al else "other"
+  else:stt=str(story.holder_name(hh));state="other"
+  var s_bg=Color(0.05,0.13,0.18,0.82)
+  if state=="own":s_bg=Color(0.24,0.19,0.08,0.72)
+  elif state=="ally":s_bg=Color(0.07,0.20,0.18,0.78)
+  elif state=="dragon":s_bg=Color(0.06,0.18,0.24,0.78)
+  elif state=="lost":s_bg=Color(0.22,0.07,0.10,0.72)
+  dpanel(slot,s_bg,Color(sc.r,sc.g,sc.b,0.42 if state!="other" else 0.18),5,1.0)
+  _draw_gnosis_crystal(468.0,y+13.0,12.5,elc,state,pulse)
+  dtxt(NAMES[i],484,y+7.0,11.0,elc.lightened(0.22),0,true)
+  dtxt("· "+str(story.ELE_NAMES[i])+"之神之心",524,y+7.6,8.6,Color("a9c4d0"))
+  dtxt(stt,740,y+7.6,8.8,sc,2,state in ["own","lost"])
+  inspect_number(slot,NAMES[i]+" · "+str(story.ELE_NAMES[i])+"之神之心",["当前归属："+stt,"晶石状态：己持→金辉脉冲 · 盟友→翡翠环 · 归还古龙→青龙光纹 · 失落→暗红裂隙。","七国神之心的归属决定三条终局路线的强度。"])
+ ddivider(450,744,358,Color("d7ae6270"),true)
  var red=story.shield_reduction()
  var rb=story.rebel_tier()
- var route_a="A 尘世同心：已接受敕令（天理代行者路线）" if int(s.get("route",0))==2 else (("A 尘世同心：联盟神心 %d/7 · 屏障减伤 %d%%"%[story.count_alliance(),roundi(red*100.0)]) if red>0.0 else "A 尘世同心：七国全联，虚假之天已破！")
- txt(route_a,446,368,11,JADE if red<=0.0 else PAPER)
- txt("B 冬之筹谋：己方神心 %d/7 · 反叛 %d 档（真伤 +%d%%）"%[story.count_player(),rb,roundi(story.rebel_bonus()*100.0)],446,386,11,PAPER)
- txt("C 古龙复权：古龙印记 %d/7 · 无视屏障真伤 +%d%%"%[dg,roundi(story.dragon_bonus()*100.0)],446,404,11,PAPER)
- txt("古龙共鸣：持神之心且论文≥60，在该国古龙遗迹按 F。",446,428,11,DIM)
- txt("购心：外交 → 战争与同盟 → 求购神之心（360 金）。",446,446,11,DIM)
- txt("攻陷他国首都、拦截愚人众使团也能夺取神之心。",446,464,11,DIM)
+ var rA="A 尘世同心：已接受敕令（天理代行者路线）" if int(s.get("route",0))==2 else (("A 尘世同心：联盟神心 %d/7 · 屏障减伤 %d%%"%[story.count_alliance(),roundi(red*100.0)]) if red>0.0 else "A 尘世同心：七国全联，虚假之天已破！")
+ var rB="B 冬之筹谋：己方神心 %d/7 · 反叛 %d 档（真伤 +%d%%）"%[story.count_player(),rb,roundi(story.rebel_bonus()*100.0)]
+ var rC="C 古龙复权：古龙印记 %d/7 · 无视屏障真伤 +%d%%"%[dg,roundi(story.dragon_bonus()*100.0)]
+ var routes=[[Color("ffd27a"),11,rA],[Color("ff8a7e"),13,rB],[Color("77e5c7"),7,rC]]
+ for k in 3:
+  var ry=366.0+float(k)*21.0
+  _draw_medal(461.0,ry+5.0,routes[k][0],int(routes[k][1]),18.0)
+  var rsz=fit_txt(str(routes[k][2]),262,10.0,8.4)
+  dtxt(str(routes[k][2]),477.0,ry,rsz,Color("ffe6c4") if k==0 else (Color("ffe0d8") if k==1 else Color("d6fff4")))
+ ddivider(450,744,434,Color("d7ae6270"),false)
+ dtxt("· 古龙共鸣：持神之心且论文≥60，在该国古龙遗迹按 F。",450,446,9.3,Color("9fb6c0"))
+ dtxt("· 购心：外交 → 战争与同盟 → 求购神之心（360 金）。",450,462,9.3,Color("9fb6c0"))
+ dtxt("· 攻陷他国首都、拦截愚人众使团也能夺取神之心。",450,478,9.3,Color("9fb6c0"))
+ dtxt("· 归还古龙大权可累积古龙印记，削弱「虚假之天」屏障。",450,494,9.3,Color("9fb6c0"))
+ dtxt("· 七国危机中驰援与化解危机，可避免深渊压力叠加。",450,510,9.3,Color("9fb6c0"))
+ # ===== 底部提示 =====
+ ddivider(130,754,578,Color("d7ae6270"),true)
+ dtxt("按 Esc 关闭  ·  顶部切换「七国危机」查看并发危机与驰援  ·  V 键随时打开本面板",442,590,10.5,Color("a9c4d0"),1)
+ if bool(s.get("endless",false)) and int(s.era)==3 and not bool(s.get("endless_final",false)):
+  button("endless_final","迎接终局（无尽模式）",322,622,240,36,false,true,13)
+  inspect_number(Rect2(322,622,240,36),"无尽模式 · 迎接终局",["关闭天理倒计时后不会自动进入终幕；点击后立刻推进至第 4 幕并开始终局决战。"])
+ else:
+  dtxt("机制：深渊侵蚀 ≥35% 触发地脉紊乱，≥70% 触发深渊大潮。",442,626,10.2,Color("8aa3af"),1)
+ paper_mode=false
 
 # ============================ 里程碑 2：七国危机 / 抉择弹窗 / 备战总览 ============================
 func crisis_list_body():
- txt("七国危机动态",132,124,15,GOLD,0,true)
- txt("坎瑞亚记忆碎片 %d/%d · 已化解 %d/6 · 悬赏完成 %d"%[int(s.get("memories",0)),crises.LOOM_NEED,crises.resolved_count(),int(s.get("bounty_done",0))],742,125,11,DIM,2)
+ # 七国危机列表：每行左侧嵌对应国家主城高清缩略图（capitals_hd），爆发中带红金呼吸警报框
+ _panel_crest(Rect2(130,119,624,72),15,Color("3a1418"))
+ dtxt("七国危机动态",172,116,14.5,Color("fff0cc"),0,true)
+ dtxt("记忆碎片 %d/%d · 已化解 %d/6 · 悬赏完成 %d"%[int(s.get("memories",0)),crises.LOOM_NEED,crises.resolved_count(),int(s.get("bounty_done",0))],754,121,9.6,Color("a9c4d0"),2)
+ var pulse=0.5+0.5*sin(time*5.2)
  for i in 6:
   var c=crises._c(i)
   var st=int(c.state)
-  var y=152+i*76
-  draw_style_box(ui["paper_card"] if st==1 else ui["paper_soft"],Rect2(130,y,624,66))
-  draw_rect(Rect2(130,y+10,3,46),RED if st==3 else colour(i))
-  txt(crises.COUNTRIES[i]+" · "+crises.TITLES[i],142,y+23,14,RED if st==3 else (colour(i) if st!=0 else DIM),0,true)
-  var stcol=JADE if st in [2,4] else (RED if st==3 else (GOLD if st==1 else DIM))
-  pill(crises.state_text(i),390,y+14,stcol,11,0)
-  txt(crises.status_line(i),142,y+50,11,PAPER if st==1 else DIM)
-  button("cr_go"+str(i),"定位",552,y+11,56,28,false,false,12)
-  button("cr_tp"+str(i),"传送",614,y+11,60,28,false,anchor_on(s.cities[i]),12)
-  inspect_number(Rect2(614,y+11,60,28),"锚点传送",["一键传送至该国首都（需已解锁传送锚点并在冷却外）。"])
-  button("cr_view"+str(i),"查看",680,y+11,62,28,false,st==1,12)
- txt("「定位」聚焦事发地 ·「传送」直达已解锁锚点首都",442,620,11,DIM,1)
- txt("「查看」可净化 / 治水 / 粉碎神座 / 净化世界树 / 派援军",442,636,11,DIM,1)
+  var y=144.0+float(i)*82.0
+  var r=Rect2(130,y,624,74)
+  var alert=st==3
+  if alert:
+   dpanel(r,Color(0.18,0.07,0.07,0.95),Color(1.0,0.72,0.36,0.72+0.24*pulse),7,1.8,8,Color(0.95,0.25,0.18,0.24+0.18*pulse),Vector2(0,1))
+  elif st==1:
+   var ic=colour(i)
+   dpanel(r,Color("102a36"),Color(ic.r,ic.g,ic.b,0.58),7,1.2)
+  else:
+   dpanel(r,Color("0b202b"),Color(0.85,0.68,0.40,0.26),7,1.0)
+  # 主城高清缩略图
+  draw_rect(Rect2(138,y+11,54,54),Color(0.02,0.06,0.08,0.96))
+  dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,i,Rect2(140,y+13,50,50),Color(1,1,1,0.96 if st in [1,3] else 0.60))
+  draw_rect(Rect2(138.5,y+11.5,53,53),Color(1.0,0.78,0.45,0.88) if alert else Color(0.85,0.68,0.40,0.55),false,1.2)
+  if alert:
+   draw_circle(Vector2(140,y+13),4.4,Color(1.0,0.80,0.40,0.45+0.45*pulse))
+   draw_circle(Vector2(140,y+13),2.2,Color("fff2d0"))
+  dtxt(crises.COUNTRIES[i]+" · "+str(crises.TITLES[i]),204,y+7.0,12.6,Color("ffd6cc") if alert else (colour(i).lightened(0.22) if st!=0 else Color("d7c7a5")),0,true)
+  var stcol=Color("6fe6cb") if st in [2,4] else (Color("ff8a7e") if st==3 else (Color("ffd27a") if st==1 else Color("8fa7b3")))
+  dchip(crises.state_text(i),204,y+35.0,stcol,8.8,0,alert,Color("1a0808") if alert else stcol.lightened(0.3))
+  var sl=fit_txt(crises.status_line(i),350,9.2,7.8)
+  dtxt(crises.status_line(i),204,y+50.0,sl,Color("c4d4dc") if st==1 else Color("8fa7b3"))
+  button("cr_go"+str(i),"定位",548,y+9,56,27,false,false,11)
+  button("cr_tp"+str(i),"传送",606,y+9,62,27,false,anchor_on(s.cities[i]),11)
+  inspect_number(Rect2(606,y+9,62,27),"锚点传送",["一键传送至该国首都（需已解锁传送锚点并在冷却外）。"])
+  button("cr_view"+str(i),"查看",670,y+9,72,27,false,st==1,11.5)
+ dtxt("「定位」聚焦事发地 ·「传送」直达已解锁锚点首都 ·「查看」可净化 / 治水 / 粉碎神座 / 净化世界树 / 派援军",442,646,9.8,Color("a9c4d0"),1)
+ dtxt("危机爆发会推高深渊压力；及时化解可获得重启证据与全国增益。",442,664,9.6,Color("8aa3af"),1)
+ paper_mode=false
 
 func crisis_detail_body():
  var i=clampi(crisis_focus,0,5)
  var c=crises._c(i)
  var st=int(c.state)
- txt(crises.COUNTRIES[i]+" · "+crises.TITLES[i],132,124,18,RED if st==3 else GOLD,0,true)
- var stcol=JADE if st in [2,4] else (RED if st==3 else (GOLD if st==1 else DIM))
- pill(crises.state_text(i),742,122,stcol,12,2)
- txt(crises.status_line(i),132,154,14,PAPER)
+ dtxt(crises.COUNTRIES[i]+" · "+str(crises.TITLES[i]),132,118,16.0,Color("ffd6cc") if st==3 else Color("fff0cc"),0,true)
+ var stcol=Color("6fe6cb") if st in [2,4] else (Color("ff8a7e") if st==3 else (Color("ffd27a") if st==1 else Color("8fa7b3")))
+ dchip(crises.state_text(i),752,128,stcol,11.0,2,st==3,Color("1a0808") if st==3 else stcol.lightened(0.3))
+ # 主城缩略图 + 状态 + 效果
+ dpanel(Rect2(130,148,624,192),Color("0d2230"),Color(0.85,0.68,0.40,0.50),7,1.1)
+ dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,i,Rect2(140,158,78,78),Color(1,1,1,0.96))
+ draw_rect(Rect2(140,158,78,78),Color(0.85,0.68,0.40,0.58),false,1.2)
+ var sl=wrap_px(crises.status_line(i),508,11.6)
+ for li in mini(2,sl.size()):dtxt(sl[li],232,157.0+float(li)*18.0,11.6,Color("e8dcc4"))
  var dl=crises.effect_lines(i)
- var ytxt=186
+ var ytxt=238.0
  for k in mini(3,dl.size()):
-  var lines=wrap_px(dl[k],604,12)
-  for li in mini(2,lines.size()):
-   txt(lines[li],132,ytxt+li*15,12,DIM)
-  ytxt+=34
- var y0=322
+  var lines=wrap_px(str(dl[k]),592,10.0)
+  for li in mini(2,lines.size()):dtxt(lines[li],146,ytxt+float(li)*15.0,10.0,Color("a9c4d0"))
+  ytxt+=30.0
+ var y0=354.0
  match i:
   0:
    if st==1:
-    button("cr_mond_purify","交付 15 结晶 · 净化东风毒血",132,y0,282,38,false,s.crystals>=15,13)
+    button("cr_mond_purify","交付 15 结晶 · 净化东风毒血",132,y0,282,38,false,s.crystals>=15,12.5)
     inspect_number(Rect2(132,y0,282,38),"净化东风毒血",["消耗 15 元素结晶：立即化解蒙德危机（东风的庇佑生效）。","当前结晶：%d"%s.crystals])
   1:
    if st==1:
-    txt("清剿来袭的漩涡魔物，守住璃月港城防 50% 以上即可化解。",132,y0+10,13,JADE)
-    txt("已现身至第 %d/3 波 · 剩余 %d 天"%[int(c.wave),crises.days_left(1)],132,y0+34,12,DIM)
+    dtxt("清剿来袭的漩涡魔物，守住璃月港城防 50% 以上即可化解。",132,y0+10,12.0,Color("8ff0d6"))
+    dtxt("已现身至第 %d/3 波 · 剩余 %d 天"%[int(c.wave),crises.days_left(1)],132,y0+34,11.0,Color("a9c4d0"))
   2:
    if st==1 and s.who!=2:
     var okp=friend(2,s.who) or bool(s.n[2].ally)
-    button("cr_inazuma_press","外交施压 · 废除眼狩令",132,y0,250,38,false,okp,13)
+    button("cr_inazuma_press","外交施压 · 废除眼狩令",132,y0,250,38,false,okp,12.5)
     inspect_number(Rect2(132,y0,250,38),"外交施压",["需与稻妻结盟（同盟）或邀请其加入文明联合。","或直接清剿踏鞴砂炉心巢穴。"])
-    txt("当前：%s"%("可施压" if okp else "需先结盟/联合"),396,y0+24,12,JADE if okp else DIM)
+    dtxt("当前：%s"%("可施压" if okp else "需先结盟/联合"),396,y0+24,11.5,Color("8ff0d6") if okp else Color("8fa7b3"))
   3:
    if st==1:
     var okc=int(s.papers)>=40 or crises.shrine_abyss_cleared()
-    button("cr_sumeru_clean","关闭虚空 · 净化世界树",132,y0,282,38,false,okc,13)
+    button("cr_sumeru_clean","关闭虚空 · 净化世界树",132,y0,282,38,false,okc,12.5)
     inspect_number(Rect2(132,y0,282,38),"净化世界树",["需清理须弥深渊传送门 或 世界论文≥40。","效果：深渊侵蚀 -22%、重启证据 +1、深渊压力消除。","当前论文 %d / 40"%int(s.papers)])
   4:
    if st==1:
     var okw=me.r[0]>=280.0 and s.crystals>=35
-    button("cr_font_water","治水 · 280 金 + 35 结晶",132,y0,250,38,false,okw,13)
+    button("cr_font_water","治水 · 280 金 + 35 结晶",132,y0,250,38,false,okw,12.5)
     inspect_number(Rect2(132,y0,250,38),"倾国治水",["投入 280 金与 35 结晶堵住胎海裂隙，保住水神之心与水神神座。","当前：%d 金 / %d 结晶"%[int(me.r[0]),s.crystals]])
     var okd=story.holder(4)==4 and not story.dragon_returned(4)
-    button("cr_font_dragon","粉碎神座 · 归还古龙大权",392,y0,278,38,false,okd,13)
+    button("cr_font_dragon","粉碎神座 · 归还古龙大权",392,y0,278,38,false,okd,12.5)
     inspect_number(Rect2(392,y0,278,38),"粉碎水神神座",["水神之心直接归还古龙（跳过论文门槛），获得古龙印记。","立刻解除胎海危机、人口与满意度上升，终局获 2 支潮汐龙裔亲卫。"])
     button("cr_font_wait","放任不管",132,y0+46,150,32,false,false,12)
   5:
    if st==1:
-    button("cr_natlan_aid","派遣援军 · 50 金",132,y0,250,38,false,me.r[0]>=50.0,13)
+    button("cr_natlan_aid","派遣援军 · 50 金",132,y0,250,38,false,me.r[0]>=50.0,12.5)
     inspect_number(Rect2(132,y0,250,38),"派遣援军",["花费 50 金：2 名精锐抵达圣火城协防 4 天，并获得「无人独自战斗」资格。","主角或部队直接攻击深渊潮同样视为驰援。"])
-    txt("剩余深渊潮单位 %d · 剩余 %d 天"%[crises.crisis_units(5).size(),crises.days_left(5)],396,y0+24,12,JADE)
+    dtxt("剩余深渊潮单位 %d · 剩余 %d 天"%[crises.crisis_units(5).size(),crises.days_left(5)],396,y0+24,11.5,Color("8ff0d6"))
  var tc=crises.COUNTRIES[i]+"首都"
- button("cr_go"+str(i),"定位事发地",132,480,118,34,false,false,13)
+ button("cr_go"+str(i),"定位事发地",132,486,118,34,false,false,12.5)
  if st==1:
   var can_tp=anchor_on(s.cities[i])
-  button("cr_tp"+str(i),"传送至"+tc,260,480,160,34,false,can_tp,12)
-  inspect_number(Rect2(260,480,160,34),"锚点传送",["需已解锁该国首都传送锚点（到访过或与其交好）并在传送冷却外。"])
- button("cr_back","← 返回危机列表",624,480,130,34,false,false,13)
+  button("cr_tp"+str(i),"传送至"+tc,260,486,160,34,false,can_tp,11.5)
+  inspect_number(Rect2(260,486,160,34),"锚点传送",["需已解锁该国首都传送锚点（到访过或与其交好）并在传送冷却外。"])
+ button("cr_back","← 返回危机列表",624,486,130,34,false,false,12.5)
+ dtxt("提示：危机持续恶化将推高深渊压力；及时化解可获得重启证据与全国增益。",132,544,9.8,Color("8aa3af"))
+ paper_mode=false
 
 func crisis_offer_panel():
  var o=s.get("crisis_offer",{})

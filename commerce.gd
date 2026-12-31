@@ -14,8 +14,8 @@ func bind(game):
 
 func revenue(c):
  var a=s.n[c.f]
- # 仓储律法（agri_2）：全国税收 +15%。
- var tax=c.pop*TAX[a.tax]*g.tech_tree.tax_mult(c.f)
+ # 仓储律法（agri_2）：全国税收 +15%；国策永久加成：税收 / 商贸收益。
+ var tax=c.pop*TAX[a.tax]*g.tech_tree.tax_mult(c.f)*g.focus_tree.tax_mult(c.f)
  if g.court.trait_at(c)=="trade":tax*=1.0+0.15*g.court.trait_power(c)
  if c.f==1 and s.who==1 and g.domestic():tax*=1.3
  var n=c.pop
@@ -23,13 +23,15 @@ func revenue(c):
  for k in [1,10,20,30,40,60,80,100]:
   if n>=k:market+=1
  var multiplier=1.3 if c.mood>=90 else (1.1 if c.mood>=70 else (1.0 if c.mood>=50 else (.7 if c.mood>=30 else (.4 if c.mood>=10 else 0.0))))
- # 商贸理财：市场收入 +30%。
- var gross=[0,1,2,4,6,8,10,12,15][market]*multiplier*(1.30 if c.policy==5 else 1.0)
+ # 商贸理财：市场收入 +30%；科技通商法典 / 契约摩拉票号等市场加成（market_mult）。
+ var gross=[0,1,2,4,6,8,10,12,15][market]*multiplier*(1.30 if c.policy==5 else 1.0)*g.tech_tree.market_mult(c.f)
  if g.crises.liyue_boom():
   tax*=1.2
   gross*=1.2
  # 璃月 · 群玉阁总部：全国税收 +25%
  tax*=g.progression.wonder_tax_mult(c.f)
+ # 国策 · 商贸收益加成（市集与商路）与科技通商分支（驿道邮传 / 市舶通商 / 万邦来朝 / 自由之翼）。
+ gross*=g.focus_tree.trade_mult(c.f)*g.tech_tree.trade_mult(c.f)
  return [tax,5 if g.seat(c.f)==c.p and n>0 else 0,gross]
 
 func worker(u):
@@ -141,8 +143,8 @@ func settle(f,b):
      break
 
 func record(f,amount):
- # 璃月 · 群玉阁总部：跨国商路收益 +30%
- amount*=g.progression.wonder_trade_mult(f)
+ # 璃月 · 群玉阁总部：跨国商路收益 +30%；国策商贸收益加成与科技国政通商分支加成。
+ amount*=g.progression.wonder_trade_mult(f)*g.focus_tree.trade_mult(f)*g.tech_tree.trade_mult(f)
  var a=s.n[f]
  a.r[0]+=amount
  a.today+=amount
@@ -271,6 +273,8 @@ func trade_tick(u,dt):
   u.earned+=u.claim
   u.trips+=1
   if u.f==s.who and u.partner!=s.who and u.partner<7:g.credit(u.partner,1,2)
+  # 尤里卡统计：完成一次跨国贸易往返（agri_5 trade_route_3 / u_mond_1 mond_trade_2）。
+  if u.partner!=u.f and u.f>=0 and u.f<8:s.n[u.f].stat_trade=int(s.n[u.f].get("stat_trade",0))+1
   u.claim=0
  var stop=u.returning_trade
  var target=u.target

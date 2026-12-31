@@ -77,6 +77,11 @@ func abyss_delta():
  var cleared=abyss_cleared()
  var seals=mini(3,int(s.get("seals",0)))
  var relief=0.05*cleared+0.08*seals+0.03*dragon_count()
+ # 深渊抑制：星旅盟·坎瑞亚星界解析（u_trav_3）使封印 / 清剿 / 古龙归还的抑制效果翻倍；国策 abyss 修正在此叠加。
+ var suppress=1.0
+ if g.get("tech_tree")!=null:suppress*=g.tech_tree.abyss_suppress_mult(s.who)
+ if g.get("focus")!=null:suppress*=g.focus.mod("abyss",s.who) if float(g.focus.mod("abyss",s.who))>0.0 else 1.0
+ relief*=suppress
  var d=0.06*open+float(s.get("abyss_pressure",0.0))-relief
  if d>0.0:d*=g.crises.abyss_diff_mul()
  return clampf(d,-0.6,1.2)
@@ -97,6 +102,14 @@ func update_abyss_tier(announce=true):
 func add_abyss(delta,reason="",quiet=false):
  var s=g.s
  var prev=abyss()
+ # 正向侵蚀增量受深渊抑制修正（星旅盟 u_trav_3 抑制翻倍；国策 abyss 修正同向叠加）；负向净化不受影响。
+ if delta>0.0 and not s.is_empty():
+  var suppress=1.0
+  if g.get("tech_tree")!=null:suppress*=g.tech_tree.abyss_suppress_mult(s.who)
+  if g.get("focus")!=null:
+   var fm=float(g.focus.mod("abyss",s.who))
+   if fm>0.0:suppress*=fm
+  delta/=maxf(0.1,suppress)
  var now=clampf(prev+delta,0.0,100.0)
  s.abyss=now
  if not quiet and reason!="" and absf(now-prev)>=0.05:
@@ -237,7 +250,8 @@ func can_return_dragon(i):
  var s=g.s
  if dragon_returned(i):return false
  if holder(i)!=s.who:return false
- return int(s.get("papers",0))>=DRAGON_PAPERS
+ # 古龙论文门槛：科技（地脉共鸣 / 星渊屏障 / 智慧之种）与国策的 paper_threshold 修正共同降低所需论文数。
+ return int(s.get("papers",0))>=g.paper_need(DRAGON_PAPERS)
 
 func return_to_dragon(i,force=false):
  var s=g.s
@@ -269,7 +283,10 @@ func shield_reduction():
  if int(g.s.get("route",0))==2:return 0.5
  var a=count_alliance()
  if a>=7:return 0.0
- return clampf(0.5-0.07*float(a)-float(g.s.get("shield_break_bonus",0.0)),0.0,0.5)
+ # 超越虚假之天（ele_8）与坎瑞亚星界解析（u_trav_3）：无视虚假之天屏障（barrier_ignore）。
+ var pierce=0.0
+ if g.get("tech_tree")!=null:pierce=g.tech_tree.barrier_ignore(g.s.who)
+ return clampf(0.5-0.07*float(a)-float(g.s.get("shield_break_bonus",0.0))-pierce,0.0,0.5)
 
 # 路线 B：己方直接掌握 2/4/6/7 枚神之心 → 愚人众反叛武装 1~4 档。
 func rebel_tier():
@@ -417,7 +434,13 @@ func resolve_story_offer(choice):
   u.fatui_ambush=false
   u.mission="购心返程"
 
-# 玩家主动派往他国求购神之心的使团（360 金，抵达时结算）。
+# 购心折扣：至冬专属「愚人众情报霸权」（u_sne_3，heart_cost_mult 0.60）与国策 gnosis_price 修正相乘，最低 40%。
+func player_buy_price():
+ var s=g.s
+ var mult=clampf(g.tech_tree.heart_cost_mult(s.who)*float(g.focus.mod("gnosis_price",s.who)),0.4,1.0)
+ return maxi(1,roundi(float(PLAYER_BUY_PRICE)*mult))
+
+# 玩家主动派往他国求购神之心的使团（基础 360 金，受购心折扣影响，抵达时结算）。
 func player_offer(u,target):
  var s=g.s
  var i=int(target)
@@ -429,11 +452,12 @@ func player_offer(u,target):
   g.note(g.NAMES[i]+"婉拒了你的购心提议（需好感≥30且未交战）",false,true)
   g.hint("购心失败：%s 拒绝出售（当前好感 %d）"%[g.NAMES[i],af])
   return
- if g.me.r[0]<PLAYER_BUY_PRICE:
-  g.hint("国库不足 %d 金，购心使团无功而返"%PLAYER_BUY_PRICE)
+ var price=g.story.player_buy_price()
+ if g.me.r[0]<price:
+  g.hint("国库不足 %d 金，购心使团无功而返"%price)
   return
- g.me.r[0]-=PLAYER_BUY_PRICE
- s.n[i].r[0]+=PLAYER_BUY_PRICE
+ g.me.r[0]-=price
+ s.n[i].r[0]+=price
  transfer(i,s.who,"重金购得")
 
 func fatui_killed(v,u):

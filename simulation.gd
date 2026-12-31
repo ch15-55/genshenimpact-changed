@@ -38,6 +38,9 @@ const FILE = "user://epoch_v091.save"
 const MERC_PRICE=90
 var court=preload("res://court.gd").new()
 var tech_tree=preload("res://tech_tree.gd").new()
+# 144 节点 HOI4 国策树（focus_tree.gd）：focus 为同一实例的兼容别名，统一以 focus.mod(key, f) 读取国策修正。
+var focus_tree=preload("res://focus_tree.gd").new()
+var focus=focus_tree
 const SIZE=Vector2(64000,40000)
 const LOTS=[Vector2(-128,-76),Vector2(-188,44),Vector2(157,-82),Vector2(-86,113),Vector2(-32,-169),Vector2(112,36),Vector2(-93,23),Vector2(25,-94),Vector2(35,135),Vector2(192,89),Vector2(106,145),Vector2(-165,126),Vector2(-218,-42),Vector2(-126,-156),Vector2(80,-177),Vector2(185,-151),Vector2(218,4),Vector2(-19,207),Vector2(-99,196),Vector2(84,214)]
 # 旧物品编号保留空位，避免旧档中的坐骑、箭矢与武器错位。
@@ -171,9 +174,12 @@ func init_session():
  story.bind(self)
  crises.bind(self)
  progression.bind(self)
+ # 旧档兼容：主角 / 执政神仍为旧版 1000 血上限时，按当前血量比例平滑抬升至 2000 / 2200。
+ battle.ensure_leaders()
  for u in s.units:battle.check_rank(u)
  industry.g=self
  towns.bind(self)
+ focus_tree.bind(self)
  tech_tree.bind(self)
  court.bind(self)
  industry.bind(self)
@@ -262,7 +268,7 @@ func start(id,limit):
  by_id.clear()
  fx.clear()
  for i in 9:
-  s.n.append({r=[360.0,90.0,160.0,100.0],demand=6.0,cover=75.0,ore_progress=0.0,founded=0,tax=1,tech=[0,0,0,0,0],tech_done=[],research_id="",tech_clock=0.0,auto=i!=id,credit=[0,0,0,0,0],ally=i==id,helped=false,ai=4+i,truce=0.0,trade=false})
+  s.n.append({r=[360.0,90.0,160.0,100.0],demand=6.0,cover=75.0,ore_progress=0.0,founded=0,tax=1,tech=[0,0,0,0,0],tech_done=[],research_id="",tech_clock=0.0,eureka_done=[],focus_done=[],focus_current="",focus_clock=0.0,focus_mods={},auto=i!=id,credit=[0,0,0,0,0],ally=i==id,helped=false,ai=4+i,truce=0.0,trade=false})
  # 降临者开荒补给：支付 80 金 30 粮接管、55 金启动首项科研后仍够建首座建筑。
  if id==7: me.r=[200.0,80.0,100.0,30.0]
  var loc=atlas.capital+[atlas.free]+atlas.towns
@@ -311,7 +317,8 @@ func spawn(f,p,kind,job=0):
  if kind=="army" and job not in [0,1]:return null
  p=roads.valid(p)
  var hero=kind=="hero"
- var hp=([180,125][job] if kind=="army" else {"hero":485 if f==7 else 1000,"ruler":1000,"settler":360,"scholar":95,"spirit":133,"den":320,"beast":138,"envoy":80,"cart":105,"shade":190,"boss":760,"folk":50,"civilian":50}.get(kind,90))
+ # 领导者无双强化：主角初始生命上限 2000、七国执政神 2200（旧档 1000 血由 battle.ensure_leaders() 按比例抬升）。
+ var hp=([180,125][job] if kind=="army" else {"hero":2000,"ruler":2200,"settler":360,"scholar":95,"spirit":133,"den":320,"beast":138,"envoy":80,"cart":105,"shade":190,"boss":760,"folk":50,"civilian":50}.get(kind,90))
  if kind=="boss":
   hp=boss_hp(job)
   if job<4 and int(s.get("seal_bonus",0))>0:hp=ceilf(hp*maxf(0.6,1.0-0.08*int(s.get("seal_bonus",0))))
@@ -396,9 +403,18 @@ func pay(f,cost):
    return false
  for j in cost.size():s.n[f].r[j]-=cost[j]
  return true
-func expense(k):
- if k<10:return [20,0,80 if k<4 else 100,12 if k>=4 else 0]
- return [[22,14,0,70],[26,14,10,60]][k-10] if k in [10,11] else []
+func expense(k,f=-1):
+ var base=[]
+ if k<10:base=[20,0,80 if k<4 else 100,12 if k>=4 else 0]
+ elif k in [10,11]:base=[[22,14,0,70],[26,14,10,60]][k-10]
+ else:return []
+ # 建造费修正：预制工坊（ind_4）−12%、契约金库（nat_1）−15% 与国策 build_cost 相乘。
+ if f<0:f=s.who
+ var mult=tech_tree.build_cost_mult(f)*focus.mod("build_cost",f)
+ if is_equal_approx(mult,1.0):return base
+ var out=[]
+ for v in base:out.append(roundi(float(v)*mult))
+ return out
 func idle(c):return c.pop-c.workers[0]-c.workers[1]-c.workers[2]
 func lose(c,n):
  c.pop=maxi(0,c.pop-n)
@@ -532,7 +548,7 @@ func queue(c,k,site=-1,automatic=false):
  if k<10 and c.build[k]+pending(c,k)>=5:
   if f==s.who:hint("建筑已达 5 级上限")
   return false
- if not pay(f,expense(k)):return false
+ if not pay(f,expense(k,f)):return false
  reconcile(f)
  var duration=industry.price(k,1 if train else c.build[k]+pending(c,k)+1)
  if train:
@@ -571,11 +587,21 @@ func finish(c,w=null):
   u.base=c.idx
   if court.trait_at(c)=="martial":u.training_atk=int(round(10.0*court.trait_power(c)))
   industry.train(c,u)
-  # 纳塔 · 圣火燃素祭坛：全国新训士兵出场即为 Lv.3 老兵。
-  if c.f==s.who and progression.wonder_active(5):
-   u.level=maxi(3,int(u.get("level",1)))
+  # 训练初阶等级：常备军制（mil_4）/ 不灭圣火（nat_5）与国策 train_level 让新兵自 Lv.2+ 起训；纳塔圣火祭坛保底 Lv.3 老兵。
+  var start_lv=1+tech_tree.train_level_bonus(c.f)+int(focus.mod("train_level",c.f))
+  if c.f==s.who and progression.wonder_active(5):start_lv=maxi(3,start_lv)
+  if int(u.get("level",1))<start_lv:
+   u.level=start_lv
    u.xp=0
-   battle.check_rank(u)
+  battle.check_rank(u)
+  # 尤里卡统计：累计训练正规士兵（train_2 / train_3_barracks_2 / nat_train_3 / mond_westwind_2）。
+  s.n[c.f].stat_trained=int(s.n[c.f].get("stat_trained",0))+1
+  # 至冬专属「邪眼量产工艺」（u_sne_2）：新训士兵自带 25% 冰元素觉醒。
+  var ice_chance=tech_tree.recruit_ice_awaken(c.f)
+  if ice_chance>0.0 and not u.vision and randf()<ice_chance:
+   u.vision=true
+   u.element=6
+   u.em=maxi(int(u.get("em",10)),100)
  else:
   towns.on_complete(c,k)
   if k<10:c.build[k]+=1
@@ -583,6 +609,16 @@ func finish(c,w=null):
   if k==4:
    c.maxhp+=1000
    c.hp+=1000
+  # 尤里卡埋点：建成 2 座农场 → farm_2（梯田灌溉）；冶矿厂 ≥2 → refinery_2（晶核工坊）；兵营 → barracks_1（军阵操典）。
+  if k==0:
+   var farms_total=0
+   for cc in homes(c.f):farms_total+=int(cc.build[0])
+   if farms_total>=2:tech_tree.trigger_eureka(c.f,"farm_2")
+  elif k==2:
+   var mine_total=0
+   for cc in homes(c.f):mine_total+=int(cc.build[2])
+   if mine_total>=2:tech_tree.trigger_eureka(c.f,"refinery_2")
+  elif k==5:tech_tree.trigger_eureka(c.f,"barracks_1")
  sync_work(c)
  if c.f==s.who:
   note(CAPS[c.idx]+"完成了"+towns.name(k))
@@ -697,7 +733,7 @@ func harvest(c):
  var hands=mini(c.pop,c.workers[0])+c.militia
  var slots=towns.farm_slots(c)
  var base=slots*minf(1.0,float(hands)/(farms*3))+(25.0*farms+(13 if c.idx<7 else 0)-slots)*minf(1.0,float(hands)/slots)
- return wild.impairment(c,0)*industry.harvest(c)*base*quality/farms*tech_tree.food_mult(c.f)*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="harvest" else 1.0)*story.abyss_food_mult()*crises.food_mult(c)
+ return wild.impairment(c,0)*industry.harvest(c)*base*quality/farms*tech_tree.food_mult(c.f)*focus_tree.food_mult(c.f)*((1.0+0.2*court.trait_power(c)) if court.trait_at(c)=="harvest" else 1.0)*story.abyss_food_mult()*crises.food_mult(c)
 func army_rations(c):
  var cost=0
  var capital=seat(c.f)==c.p
@@ -758,7 +794,10 @@ func settle_day(c,ice):
  var gold=rev[0]+rev[1]+rev[2]
  var rations=army_rations(c)+trade.extras(f,c.idx)
  var demand=n+rations
- var delta=harvest(c)-demand
+ var produced=harvest(c)
+ var delta=produced-demand
+ # 尤里卡统计：累计收获粮食（harvest_500）。
+ a.stat_harvest=float(a.get("stat_harvest",0.0))+maxf(0.0,produced)
  var balance=c.stock[1]+delta
  var previous=c.stock[1]
  c.stock[0]+=gold
@@ -767,7 +806,7 @@ func settle_day(c,ice):
  if f==s.who:s.profit+=gold
  c.output[0]=delta
  c.unpaid=minf(rations,maxf(0,-balance))
- var change=[2,0,-3][a.tax]+(3 if f==6 and ice else 0)-(5 if delta<0 else 0)+tech_tree.mood_day(f)
+ var change=[2,0,-3][a.tax]+(3 if f==6 and ice else 0)-(5 if delta<0 else 0)+tech_tree.mood_day(f)+focus_tree.mood_day(f)
  if court.trait_at(c)=="care":change+=2.0*court.trait_power(c)
  # 安抚民生：满意度恢复加速（正向变化 ×1.5 并额外 +1；负向变化也减免 +1）。
  if c.policy==6:change=change*1.5+1.0 if change>0.0 else change+1.0
@@ -812,7 +851,8 @@ func economy(c):
  if c.has("damage") and not c.damage.is_empty() and s.t-c.fire>=30:c.damage.clear()
  if not c.works.is_empty():work_tick(c)
  # 军事要塞：城防恢复 +30%（5.0 → 6.5）。
- if c.pop>0 and c.hp<c.maxhp and s.t-c.fire>=20:c.hp=minf(c.maxhp,c.hp+(6.5 if c.policy==4 else 5.0)*progression.wonder_repair_mult(c.f))
+ # 城防自修：基础 5.0（要塞方针 6.5）× 奇观 × 科技（机关城垣 ind_5 / 招贤纳士 dip_3 / 律法齿轮 nat_4）× 国策 repair。
+ if c.pop>0 and c.hp<c.maxhp and s.t-c.fire>=20:c.hp=minf(c.maxhp,c.hp+(6.5 if c.policy==4 else 5.0)*progression.wonder_repair_mult(c.f)*tech_tree.repair_mult(c.f)*focus.mod("repair",c.f))
  towns.balance(c,a)
  towns.shift(c)
  var civic_trait=court.trait_at(c)
@@ -820,8 +860,10 @@ func economy(c):
  var industry_bonus=industry.output(c)*((1.0+0.15*court.trait_power(c)) if civic_trait=="industry" else 1.0)*tech_tree.resource_mult(f)
  if f==3 and c.workers[1]>0:eff*=1.04
  r[2]+=wild.impairment(c,1)*industry_bonus*eff*c.actual[1]*(.32/DAY)*sqrt(float(b[1]))
- r[3]+=wild.impairment(c,2)*industry_bonus*eff*c.actual[2]*(.22/DAY)*(1.3 if home and f==1 else 1.0)*sqrt(float(b[2]))
+ r[3]+=wild.impairment(c,2)*industry_bonus*eff*c.actual[2]*(.22/DAY)*(1.3 if home and f==1 else 1.0)*tech_tree.ore_mult(f)*sqrt(float(b[2]))
  towns.refine(c,a)
+ # 尤里卡统计：累计开采矿石（ore_150 / ina_ore_200）。
+ if r[3]>prev[3]:a.stat_ore=float(a.get("stat_ore",0.0))+(r[3]-prev[3])
  c.output=[c.output[0],(r[2]-prev[2])*DAY,(r[3]-prev[3])*DAY]
  for j in 4:c.stock[j]=maxf(0,c.stock[j]+r[j]-prev[j])
  # 全国科技树：每座城市（含研究所）各自贡献科研速度，汇总推进当前在研节点。
@@ -861,8 +903,10 @@ func send(i,what,g=1):
  u.target=i
  u.dest=seat(i)
  u.goods=g
- u.price=price(i,g) if what=="商队" else (story.PLAYER_BUY_PRICE if what=="购心" else 0)
+ u.price=price(i,g) if what=="商队" else (story.player_buy_price() if what=="购心" else 0)
  s.diplo=int(s.get("diplo",0))+1
+ # 尤里卡统计：累计派遣使团（u_sne_3 sne_envoy_3）。
+ if s.who>=0 and s.who<8:me.stat_envoy=int(me.get("stat_envoy",0))+1
  wild.teach("diplomacy")
  hint(what+"已出发，目的地为"+NAMES[i])
 
@@ -945,18 +989,33 @@ func alive(k):
 func hit(u,v,amount):
  if u.kind=="tower":hurt(u,v,amount*100.0/(100.0+wild.defense(v)))
  else:battle.deal(u,v,amount,u.f if u.kind=="officer" and u.f<7 else -1)
+# 高威胁攻击者判定（豁免「凡俗减伤」）：Boss、执政神、深渊使徒 / 侵蚀者、精锐、深渊精英与古代机械。
+func leader_threat(u):
+ if u==null:return false
+ var kind=str(u.get("kind",""))
+ if kind in ["boss","ruler","shade"]:return true
+ if bool(u.get("elite",false)) or bool(u.get("abyss",false)):return true
+ if str(u.get("species","")) in ["machine","dragon"]:return true
+ return false
 func hurt(u,v,amount,reaction_hit=false):
  if v.hp<=0:return
  if amount>0 and v.kind=="army" and authorized(u,v.f):first_strike(u,v.f)
  if not reaction_hit and terrain(v.p)==6:amount*=.78
- # 天穹解析：对天理（f=9）与深渊阵营（abyss 标记单位）伤害 +18%。
- if u.f>=0 and u.f<8 and (v.f==9 or bool(v.get("abyss",false))):amount*=tech_tree.celestia_mult(u.f)
+ # 天穹解析：对天理（f=9）与深渊阵营（abyss 标记单位）伤害 +18%；并叠加科技新节点（星渊屏障 / 神座共鸣）与国策对天理增伤。
+ if u.f>=0 and u.f<8 and (v.f==9 or bool(v.get("abyss",false))):amount*=tech_tree.celestia_mult(u.f)*focus.mod("celestia",u.f)
+ # 神明威压：主角被 8 名以上敌人近身包围时，大幅减免所受伤害。
+ if v.kind=="hero" and v.uid==player.uid and u.f!=s.who and enemy(u.f,s.who) and progression.awe_active():
+  amount*=progression.awe_damage_mult()
  if not reaction_hit and v.kind=="hero" and u.f==9:amount*=maxf(.67,1.0-.04*s.evidence)
  if u.f==9 and v.f==s.who:amount*=1.0-0.07*float(int(s.get("ward",0)))
  if u.f==s.who and v.f==9 and u.kind in ["hero","army"]:amount*=1.0+0.06*float(int(s.get("paper_tier",0)))
  if u.kind=="boss":amount*=maxf(0.5,1.0-0.10*mini(3,int(s.get("seals",0))))
  if v.kind=="boss" and v.job==4 and v.hp>0:amount*=story.final_damage_mult(u,v)
  if v.get("wither",0.0)>s.t:amount*=1.2
+ # 神明威压 · 凡俗减伤：主角 / 执政神受到非 Boss、非精英（普通丘丘人、野兽、普通士兵、普通城防箭等）的伤害时，
+ # 最终伤害强制 ×0.30，且单次不超过自身最大生命的 2.5%（绝不会被小怪群秒或磨死）；Boss / 执政 / 深渊使徒保持正常高威胁。
+ if (v.kind=="hero" or v.kind=="ruler") and amount>0.0 and not leader_threat(u):
+  amount=minf(amount*0.30,float(v.maxhp)*0.025)
  if amount>0:
   v.hit_at=s.t
   v.hurt_at=s.t
@@ -975,6 +1034,9 @@ func hurt(u,v,amount,reaction_hit=false):
    break
  v.morale-=amount*0.19
 
+ # 绝境神佑：主角血量跌破 25% 且冷却就绪（45 秒）时，立即触发护盾 + 无敌帧 + 神威冲击波。
+ if v.kind=="hero" and v.uid==player.uid and v.hp>0 and v.hp<float(v.maxhp)*0.25 and s.t>=float(v.get("aegis_cd",0.0)):
+  battle.aegis_burst(v)
  if v.hp>0:return
  if v.kind=="officer":
   court.wound(v)
@@ -1001,7 +1063,17 @@ func hurt(u,v,amount,reaction_hit=false):
  if v.kind=="den" and not v.get("cave",false):clear_nest(v,u.f)
  if v.kind=="envoy":story.fatui_killed(v,u)
  if u.kind=="hero" and s.who==7:battle.heal(u,48)
+ # 击杀续命：主角击杀任意敌方单位立即回复 6% 最大生命 + 40 点元素护盾（清野怪越打越满血）。
+ if u.kind=="hero" and u.uid==player.uid and enemy(u.f,v.f):battle.kill_leech(u)
+ # 纳塔专属「圣火古名刻录」（u_nat_2）：击杀敌人回复 10% 生命（英雄 / 部队 / 人才通用）。
+ if u.kind in ["hero","army","officer"] and u.f>=0 and u.f<8 and enemy(u.f,v.f):
+  var kh=tech_tree.kill_heal_pct(u.f)
+  if kh>0.0:battle.heal(u,float(u.maxhp)*kh)
+ # 尤里卡统计：各势力累计击败敌方单位数（kill_10 / sne_awaken_3）。
+ if u.f>=0 and u.f<8 and v.kind not in ["folk","civilian"]:s.n[u.f].stat_kills=int(s.n[u.f].get("stat_kills",0))+1
  if v.kind=="boss":
+  battle.hitstop_boss()
+  if u.f>=0 and u.f<8:tech_tree.trigger_eureka(u.f,"boss_1")
   if u.f==s.who:s.bosses_killed=int(s.get("bosses_killed",0))+1
   if v.job<4:
    s.boss_clear=s.t
@@ -1030,13 +1102,23 @@ func hurt(u,v,amount,reaction_hit=false):
  progression.on_kill_enemy(u,v)
 
 func ground_speed(t):return [1.0,.72,.78,.9,.67,1.34,.61,.8,1.34][t]
+# 东西圆柱世界：把世界坐标差折算为最短有向位移（±SIZE.x / 2 内），供跨接缝寻路与移动使用。
+func wrap_delta(d:Vector2) -> Vector2:
+ return Vector2(fposmod(d.x+SIZE.x*0.5,SIZE.x)-SIZE.x*0.5,d.y)
+
 func walk(u,to,dt,speed,manual=false):
  var t=terrain(u.p)
  var rate=ground_speed(t)
  # 空间执政光环：存活的「空间」执政使我方单位移速 −12%。
  if boss_alive[1] and u.f==s.who and u.kind in ["hero","army"]:rate*=.88
  if u.kind=="army" and u.f==0 and (u.get("elite",false) or crises.mondstadt_blessing()):rate*=1.15
- if u.kind in ["hero","army","officer"]:rate*=progression.speed_bonus(u)
+ if u.kind in ["hero","army","officer"]:
+  rate*=progression.speed_bonus(u)
+  # 行军移速：科技（跨海铁甲舰队 mil_6 / 蒲公英风帆商道 u_mond_1 / 精锐速度）与国策 speed_mult。
+  if u.f>=0 and u.f<8:
+   rate*=tech_tree.move_speed_mult(u.f)
+   var sp=float(focus.mod("speed_mult",u.f))
+   if sp>0.0:rate*=1.0+sp
  if float(u.get("ration_save",0.0))>s.t:rate*=1.0
  if u.food<=0:rate*=.55
  if wild.set_bonus(u):rate*=1.30
@@ -1050,27 +1132,92 @@ func walk(u,to,dt,speed,manual=false):
  if u.kind=="army":
   if u.gear[2]==10:rate*=1.35
  elif u.kind=="hero" and u.gear[2]==3:rate*=1.2
- if u.p.distance_squared_to(to)<.01:
+ # 到达判定环绕化：跨接缝目标按最短环绕位移比较
+ if roads.wrap_dist(u.p,to)<0.1:
   u.walk=false
   u.erase("nav_goal")
+  u.stuck=0
+  u.rescue_n=0
   return
  if not manual and terrain(to)==6:
-  var safe=roads.valid(to)
+  var safe=roads.valid(to,u.p)
   if u.dest==to:u.dest=safe
   to=safe
- var aim=roads.next(u,to,manual)
- var step=u.p.move_toward(aim,dt*speed*rate).clamp(Vector2(6,6),SIZE-Vector2(6,6))
- if not roads.clear(u.p,step):
-  u.erase("nav_goal")
-  if manual:
-   var lateral=Vector2(step.x,u.p.y)
-   if lateral==u.p or not roads.clear(u.p,lateral):lateral=Vector2(u.p.x,step.y)
-   if roads.clear(u.p,lateral):u.p=lateral
-   u.dest=u.p
-  u.walk=false
+ var goal=to
+ # 航点取点：roads.next 内部按量化格缓存时间最优路径，并按环绕位移判定航点抵达
+ var aim=roads.next(u,goal,manual)
+ var old=u.p
+ var d=roads.wrap_delta(aim-old)
+ var dlen=d.length()
+ var budget=dt*speed*rate
+ var step=old
+ if dlen<=budget:step=old+d
+ elif dlen>1.0e-9:step=old+d*(budget/dlen)
+ # 跨东西海缝无缝环绕：raw.x 越界不再局限于 x<=8 的窄边，任意位置越过 0 / SIZE.x 都按 fposmod 环绕，
+ # 同步平移 u.last_p.x（±SIZE.x），避免 smooth() 插值横穿全图与方向判定反向。
+ var raw=step
+ if raw.x<0.0 or raw.x>=SIZE.x:
+  if raw.x<0.0:u.last_p.x+=SIZE.x
+  else:u.last_p.x-=SIZE.x
+  step.x=fposmod(raw.x,SIZE.x)
+ step.y=clampf(step.y,6.0,SIZE.y-6.0)
+ if roads.clear_wrapped(old,step):
+  u.walk=true
+  u.p=step
+  u.stuck=0
+  u.rescue_n=0
   return
+ # ---------------- 被阻挡：手动模式切向滑行后停下；自动模式切向微滑 + 局部脱困重算 ----------------
+ u.erase("nav_goal")
+ if manual:
+  var lateral=Vector2(step.x,old.y)
+  if roads.wrap_dist(old,lateral)<1.0e-4 or not roads.clear_wrapped(old,lateral):lateral=Vector2(old.x,step.y)
+  if roads.wrap_dist(old,lateral)>1.0e-4 and roads.clear_wrapped(old,lateral):
+   u.p=lateral
+   u.last_p.x=fposmod(u.last_p.x,SIZE.x)
+   u.walk=true
+  else:
+   u.walk=false
+  u.dest=u.p
+  u.stuck=0
+  u.rescue_n=0
+  return
+ # 1) 切向微滑：X / Y 分量滑行 + 行进方向 ±45° 偏转试探，解决贴山角/贴障碍浮点擦边
+ var stuck=int(u.get("stuck",0))+1
+ u.stuck=stuck
+ if stuck>40 or int(u.get("rescue_n",0))>8:
+  # 连续多次脱困仍无法推进（目标确实被完全封闭）：安全停下，等待新目标（next() 重算会重置计数）
+  u.walk=false
+  u.nav=PackedVector2Array()
+  u.nav_goal=goal
+  return
+ var dir=Vector2.ZERO
+ if dlen>1.0e-9:dir=d/dlen
+ var try_len=minf(dlen,budget)
+ var moved=false
+ var best_prog=0.0
+ var slips=[Vector2(step.x,old.y),Vector2(old.x,step.y)]
+ if try_len>1.0e-4:
+  slips.append(old+dir.rotated(PI*0.25)*try_len)
+  slips.append(old+dir.rotated(-PI*0.25)*try_len)
+ for cand in slips:
+  var cc=Vector2(fposmod(cand.x,SIZE.x),clampf(cand.y,6.0,SIZE.y-6.0))
+  var prog=absf(roads.wrap_dx(old.x,cc.x))+absf(cc.y-old.y)
+  if prog<1.0e-4 or prog<=best_prog:continue
+  if roads.clear_wrapped(old,cc):
+   best_prog=prog
+   step=cc
+   moved=true
+ if moved:u.p=step
+ # 2) 立即强制重算（并用局部精确格网脱困寻路从新位置重建航点；短冷却避免每帧重复 A*）
+ u.nav_goal=goal
+ var now=s.t
+ if now-float(u.get("rescue_at",-99.0))>0.25:
+  u.rescue_at=now
+  u.rescue_n=int(u.get("rescue_n",0))+1
+  u.nav=roads.route_rescue(u.p,goal)
+  u.nav_goal=goal
  u.walk=true
- u.p=step
 
 func actor(u,dt,dir,run):
  if u.hp<=0 or not battle.status(u,dt):return
@@ -1103,9 +1250,16 @@ func actor(u,dt,dir,run):
    if u.f==5 and u.active>s.t+14.64:return
    var moving=dir!=Vector2.ZERO
    # v1.0-rc2：无限体力 —— 长按 Shift 全图无限疾跑，不再消耗体力。
+   # 自动寻路途中长按 Shift 同样按疾跑速度沿最优路径加速（不打断自动寻路）。
    u.stamina=100.0
-   var sprint=run and moving
-   if moving:u.dest=(u.p+dir*14).clamp(Vector2(5,5),SIZE-Vector2(5,5))
+   var sprint=run
+   if moving:
+    # 东西圆柱：玩家方向移动不再把 X 锁死在 [5, SIZE.x-5]；在最东/最西海域越过接缝时目标同步环绕。
+    var nd=u.p+dir*14
+    if nd.x<5.0 and u.p.x<=8.0:nd.x=fposmod(nd.x,SIZE.x)
+    elif nd.x>SIZE.x-5.0 and u.p.x>=SIZE.x-8.0:nd.x=fposmod(nd.x,SIZE.x)
+    else:nd.x=clampf(nd.x,5.0,SIZE.x-5.0)
+    u.dest=Vector2(nd.x,clampf(nd.y,5.0,SIZE.y-5.0))
    walk(u,u.dest,dt,(120 if u.f==0 else 98)*(1.65 if sprint else 1.0),moving)
   _:battle.fight(u,dt)
 
@@ -1123,13 +1277,15 @@ func supply():
   if u.f==9:
    if vitality:u.hp=minf(u.maxhp,u.hp+4.0*maxf(0.2,1.0-0.12*mini(3,int(s.get("seals",0)))))
    continue
-  if u.kind not in ["hero","army"]:continue
+  if u.kind not in ["hero","army","ruler"]:continue
   if u.kind=="army" and u.f==0 and u.hp<u.maxhp and s.t-float(u.get("hit_at",-99))>5.0 and (u.get("elite",false) or crises.mondstadt_blessing()):u.hp=minf(u.maxhp,u.hp+3.0)
   var c=closest(u.p,allies[u.f] if u.kind=="army" else s.cities.filter(func(z):return not enemy(z.f,u.f)))
   var near=c!=null and u.p.distance_to(c.p)<radius(c)-30
+  # 领导者脱战续航：主角与七国执政神脱离战斗（3 秒内未受击）后每秒高速自然回血 +48。
+  if u.kind in ["hero","ruler"] and u.hp<u.maxhp and s.t-float(u.get("hit_at",-99.0))>3.0:u.hp=minf(u.maxhp,float(u.hp)+48.0)
   if u.kind=="hero":
    u.hp=minf(u.maxhp,u.hp+((10 if near else 2) * (0.4 if death else 1.0)))
-  if u.kind=="hero":continue
+  if u.kind in ["hero","ruler"]:continue
   var a=s.n[u.f]
   u.food=maxf(0,u.food-(.34 if u.order in [2,3,6] and u.p.distance_to(u.dest)>300 else 1.0)*(1.75 if terrain(u.p)==3 else (.64 if u.f==6 else 1.0))*(0.75 if float(u.get("ration_save",0.0))>s.t else 1.0))
   if ((u.f==7 and homes(7).is_empty()) or u.escort==-2) and u.p.distance_to(player.p)<85:near=true
@@ -1185,6 +1341,9 @@ func interact(z):
    note(PORT[i]+"传送门已封印 · 天钉 %d/3，终局 Boss 伤害 -%d%%"%[s.seals,s.seals*10])
    story.add_abyss(-5.0,"封印天钉传送门")
    story.nudge_awaken(-0.03,"封印天钉")
+   # 尤里卡：封印天钉或清剿深渊传送门 → 天穹解析（nail_1）；封印寒天之钉 → 天钉共振仪（seal_nail_1）。
+   tech_tree.trigger_eureka(s.who,"nail_1")
+   tech_tree.trigger_eureka(s.who,"seal_nail_1")
   return true
  z.done=true
  if z.kind=="box":
@@ -1229,7 +1388,7 @@ func choose(k):
   for i in 4:
    var guard=spawn(s.who,player.p+Vector2(16*i,22),"army",i%2)
    guard.order=1
-   guard.member=s.units.filter(func(z):return z.member and z.hp>0).size()<FOLLOW_LIMIT
+   guard.member=s.units.filter(func(z):return z.member and z.hp>0).size()<follow_limit(s.who)
    guard.assist=guard.member
    if not guard.member:guard.order=0
    guard.vision=true
@@ -1329,9 +1488,115 @@ func phase():
   elif s.loss>=600:s.won="惨胜"
   elif allies<=1:s.won="孤星破晓"
 
+# ---------------- 文明 6 式尤里卡（灵感）自动触发扫描 ----------------
+# 每秒遍历 8 个势力，覆盖全部 54 项灵感条件（30 公共 + 24 本国专属）：
+# 建造农场/伐木场/冶矿厂/城墙/兵营/研究所、人口/满意度/生产力、国库/粮储、累计收成/采矿/结晶、
+# 训练/击杀/元素反应、老兵/觉醒者/部队数、神之心/古龙/记忆碎片/商路/使团/建城/探索海域等。
+func eureka_scan():
+ if s.is_empty() or not s.has("n"):return
+ var tt=tech_tree
+ # 探索海域或河流（主角足迹覆盖 3 个不同水域格）→ explore_sea_3。
+ if player!=null and player.hp>0 and terrain(player.p) in [1,4]:
+  if not s.has("sea_cells") or typeof(s.sea_cells)!=TYPE_DICTIONARY:s.sea_cells={}
+  s.sea_cells[str(roads.cell(player.p))]=true
+ # 单次遍历全部己方单位，按势力汇总：部队数 / 老兵数 / 精锐数 / 觉醒者数。
+ var tallies={}
+ for u in s.units:
+  if u.hp<=0 or u.f<0 or u.f>=8:continue
+  if u.kind not in ["hero","army","officer"]:continue
+  if not tallies.has(u.f):tallies[u.f]={army=0,vet=0,elite=0,awaken=0}
+  var t=tallies[u.f]
+  if u.kind=="army":
+   t.army+=1
+   if int(u.get("level",1))>=3:t.vet+=1
+   if bool(u.get("elite",false)):t.elite+=1
+  if bool(u.get("vision",false)):t.awaken+=1
+ for f in 8:
+  if f!=s.who and homes(f).is_empty():continue
+  var a=s.n[f]
+  var cs=homes(f)
+  var farms=0
+  var lumber=0
+  var mines=0
+  var walls=0
+  var barracks=0
+  var labs=0
+  var funcs=0
+  var max_pop=0
+  var max_power=0.0
+  var mood_sum=0.0
+  var grain=float(a.r[1])
+  for c in cs:
+   farms+=int(c.build[0])
+   lumber+=int(c.build[1])
+   mines+=int(c.build[2])
+   walls+=int(c.build[4])
+   barracks+=int(c.build[5])
+   labs+=int(c.build[7])
+   funcs+=int(c.build[0])+int(c.build[1])+int(c.build[2])+int(c.build[5])+int(c.build[7])
+   if int(c.pop)>max_pop:max_pop=int(c.pop)
+   var pw=industry.power(c)
+   if pw>max_power:max_power=pw
+   mood_sum+=float(c.mood)
+   grain+=float(c.stock[1])
+  var avg_mood=mood_sum/maxf(1.0,float(cs.size()))
+  if farms>=2:tt.trigger_eureka(f,"farm_2")
+  if lumber>=2:tt.trigger_eureka(f,"lumber_2")
+  if mines>=2:tt.trigger_eureka(f,"refinery_2")
+  if walls>=3:tt.trigger_eureka(f,"wall_3")
+  if barracks>=1:tt.trigger_eureka(f,"barracks_1")
+  if f==6 and barracks>=2:tt.trigger_eureka(f,"sne_barracks_2")
+  if f==3 and labs>=2:tt.trigger_eureka(f,"sum_lab_2")
+  if f==4 and funcs>=4:tt.trigger_eureka(f,"fon_build_4")
+  if max_pop>=40:tt.trigger_eureka(f,"city_pop_40")
+  if f==3 and farms>=3 and avg_mood>=70.0:tt.trigger_eureka(f,"sum_farm_3")
+  if cs.size()>=5 and avg_mood>=80.0:tt.trigger_eureka(f,"city_5_mood_80")
+  if f==4 and cs.size()>0 and avg_mood>=80.0:tt.trigger_eureka(f,"fon_mood_80")
+  if max_power>=60.0:tt.trigger_eureka(f,"city_power_60")
+  if float(a.r[0])>=800.0:tt.trigger_eureka(f,"gold_800")
+  if f==1 and float(a.r[0])>=500.0:tt.trigger_eureka(f,"liyue_gold_500")
+  if grain>=300.0:tt.trigger_eureka(f,"grain_stock_300")
+  if float(a.get("stat_harvest",0.0))>=500.0:tt.trigger_eureka(f,"harvest_500")
+  if float(a.get("stat_ore",0.0))>=150.0:tt.trigger_eureka(f,"ore_150")
+  if f==2 and float(a.get("stat_ore",0.0))>=200.0:tt.trigger_eureka(f,"ina_ore_200")
+  var tal=tallies.get(f,{army=0,vet=0,elite=0,awaken=0})
+  if int(tal.army)>=6:tt.trigger_eureka(f,"army_6")
+  if int(tal.vet)>=2:tt.trigger_eureka(f,"veteran_2")
+  if f==5 and int(tal.vet)>=2:tt.trigger_eureka(f,"nat_veteran_2")
+  if int(tal.awaken)>=5:tt.trigger_eureka(f,"awaken_5")
+  if f==6 and int(tal.awaken)>=3:tt.trigger_eureka(f,"sne_awaken_3")
+  if f==2 and int(tal.elite)>=2 and (f!=s.who or int(s.get("constellation",0))>=5 or int(player.get("level",1))>=5):tt.trigger_eureka(f,"ina_hero_lv5")
+  var trained=int(a.get("stat_trained",0))
+  if trained>=2:tt.trigger_eureka(f,"train_2")
+  if trained>=3 and barracks>=2:tt.trigger_eureka(f,"train_3_barracks_2")
+  if f==0 and trained>=3:tt.trigger_eureka(f,"mond_westwind_2")
+  var kills=int(a.get("stat_kills",0))
+  if kills>=10:tt.trigger_eureka(f,"kill_10")
+  if f==6 and kills>=20:tt.trigger_eureka(f,"sne_awaken_3")
+  var reacts=int(a.get("stat_react",0))
+  if reacts>=5:tt.trigger_eureka(f,"reaction_5")
+  if reacts>=30:tt.trigger_eureka(f,"reaction_30")
+  if f==2 and int(a.get("stat_electro",0))>=20:tt.trigger_eureka(f,"ina_electro_20")
+  if f==5 and int(a.get("stat_pyro",0))>=20:tt.trigger_eureka(f,"nat_pyro_20")
+  if int(a.get("stat_trade",0))>=3:tt.trigger_eureka(f,"trade_route_3")
+  if f==0 and int(a.get("stat_trade",0))>=2:tt.trigger_eureka(f,"mond_trade_2")
+  if f==6 and (int(a.get("stat_envoy",0))>=3 or story.count_for(6)>=1):tt.trigger_eureka(f,"sne_envoy_3")
+  if story.count_for(f)>=3 or story.dragon_count()>=1:tt.trigger_eureka(f,"gnosis_3")
+  if f==7 and int(a.get("stat_founded",0))>=1:tt.trigger_eureka(f,"trav_city_1")
+  if f==7 and int(s.get("stat_ally_aid",0))>=1 and story.count_alliance()>=3:tt.trigger_eureka(f,"trav_ally_2")
+  if f==0 and int(a.get("stat_anemo",0))>=15:tt.trigger_eureka(f,"mond_anchor_3")
+  if f==5 and int(s.get("stat_burst",0))>=3 and trained>=3:tt.trigger_eureka(f,"nat_train_3")
+  if f==1 and walls>=2 and int(a.get("stat_repel",0))>=1:tt.trigger_eureka(f,"liyue_wall_2")
+  if f==s.who:
+   if int(s.get("stat_crystal",0))>=5:tt.trigger_eureka(f,"crystal_5")
+   if f==4 and int(s.get("stat_crystal",0))>=6:tt.trigger_eureka(f,"fon_crystal_6")
+   if int(s.get("memories",0))>=2:tt.trigger_eureka(f,"trav_memory_2")
+   if s.has("sea_cells") and typeof(s.sea_cells)==TYPE_DICTIONARY and s.sea_cells.size()>=3:tt.trigger_eureka(f,"explore_sea_3")
+
 func tick(dt,dir=Vector2.ZERO,run=false):
  var old=int(s.t)
  s.t+=dt
+ focus_tree.tick(dt)
  if s.t>=sight.next:sight.scan(self)
  if int(s.t)!=old:
   phase()
@@ -1353,6 +1618,8 @@ func tick(dt,dir=Vector2.ZERO,run=false):
    story.tick_day()
    crises.daily()
   court.housekeep()
+  focus_tree.housekeep()
+  eureka_scan()
   supply()
   battle.second()
   wild.second()
@@ -1510,12 +1777,14 @@ func scholarship():
    if float(u.scholar_acc)>=1.0:
     u.scholar_acc=float(u.scholar_acc)-1.0
     reps+=1
-  # 地脉共鸣（ele_2）：遗迹学者论文产出 +25%。
-  if u.f>=0 and u.f<8 and tech_tree.has(u.f,"ele_2"):
-   u.paper_acc=float(u.get("paper_acc",0.0))+0.25
-   if float(u.paper_acc)>=1.0:
-    u.paper_acc=float(u.paper_acc)-1.0
-    reps+=1
+  # 地脉共鸣（ele_2 +25%）/ 世界树解构学（ele_5 +30%）：遗迹学者论文产出提升。
+  if u.f>=0 and u.f<8:
+   var paper_extra=tech_tree.paper_mult(u.f)-1.0
+   if paper_extra>0.0001:
+    u.paper_acc=float(u.get("paper_acc",0.0))+paper_extra
+    while float(u.paper_acc)>=1.0:
+     u.paper_acc=float(u.paper_acc)-1.0
+     reps+=1
   for rep in reps:
    _scholar_deliver(u)
 
@@ -1523,13 +1792,17 @@ func _scholar_deliver(u):
  s.papers+=1
  if u.f==s.who:progression.add_starlight(2.0,"遗迹研究")
  var tier=int(s.get("paper_tier",0))
- var marks=[100,250,500]
+ # 学界里程碑门槛：受古龙论文门槛修正（地脉共鸣 ele_2 / 星渊屏障 ele_4 / 智慧之种 nat_3 / 国策 paper_threshold）影响。
+ var marks=[paper_need(100),paper_need(250),paper_need(500)]
  while tier<marks.size() and s.papers>=marks[tier]:
   tier+=1
   s.paper_tier=tier
   note("世界论文突破 %d 篇 · 学界回响：全国科研 +%d%%、对天理增伤 +%d%%"%[marks[tier-1],tier*8,tier*6])
  if u.f==s.who:
   s.results+=1
+  # 尤里卡：完成 1 次古龙遗迹研究 → 地脉共鸣（ele_2，条件码 ruin_1）；世界论文达到 100 篇 → 世界树解构学（ele_5，paper_100）。
+  if s.results>=1:tech_tree.trigger_eureka(s.who,"ruin_1")
+  if s.papers>=100:tech_tree.trigger_eureka(s.who,"paper_100")
   if s.results%20==0:
    s.evidence+=1
    wild.teach("evidence")
@@ -1615,12 +1888,20 @@ func discover():
   wild.teach(z.kind)
   note("发现 · "+NAMES[z.i]+"境内的"+{"ruin":"古龙遗迹","abyss":"深渊传送门","camp":"小型魔物巢穴","box":"宝箱"}[z.kind],true,true,z.p)
   crises.on_discover(z)
+  # 尤里卡：发现 1 处古龙遗迹 → 地脉共鸣（ruin_1：遗迹研究灵感）。
+  if z.kind=="ruin":tech_tree.trigger_eureka(s.who,"ruin_1")
 
 func clear_nest(v,f):
  crises.on_nest_cleared(v,f)
+ # 尤里卡：清剿深渊传送门 → 天穹解析（nail_1）；累计清剿 3 处深渊巢穴 → 赤王古机关矩阵（sum_abyss_3）。
+ if f>=0 and f<8 and v.get("abyss",false):
+  s.n[f].stat_abyss_nest=int(s.n[f].get("stat_abyss_nest",0))+1
+  tech_tree.trigger_eureka(f,"nail_1")
+  if int(s.n[f].stat_abyss_nest)>=3:tech_tree.trigger_eureka(f,"sum_abyss_3")
  if f==s.who:
   var reward=3 if v.get("abyss",false) else 1
   s.crystals+=reward
+  s.stat_crystal=int(s.get("stat_crystal",0))+reward
   s.nests=int(s.get("nests",0))+1
   wild.teach("nest")
   note("清剿战利品 · 元素结晶 +%d"%reward)
@@ -1659,7 +1940,10 @@ func damage_city(c,u,damage):
  c.fire=s.t
  if c.f==s.who:c.attack_at=s.t
  crises.on_city_damaged(c)
- if c.hp>0:return
+ if c.hp>0:
+  # 尤里卡统计：击退 1 次魔物攻城（u_liyue_2 liyue_wall_2）。
+  if u.kind=="beast" and int(u.get("order",0))==6 and c.f>=0 and c.f<8:s.n[c.f].stat_repel=int(s.n[c.f].get("stat_repel",0))+1
+  return
  if u.f==s.who:
   reconcile(c.f)
   s.decisions.append(c.idx)
@@ -1925,6 +2209,15 @@ func settle_war(i,surrender):
 func credit_mult():
  return 2 if s.who==7 and homes(7).is_empty() else 1
 
+# 编队上限：基础 8 + 科技（常备军制 / 全民皆兵 / 自由之翼）+ 国策（follow 加算键）。
+func follow_limit(f=-1):
+ if f<0:f=s.who
+ return FOLLOW_LIMIT+tech_tree.follow_bonus(f)+int(focus.mod("follow",f))
+
+# 古龙论文门槛：世界论文里程碑（100/250/500）与归还古龙大权门槛（60 篇）按科技 / 国策折扣换算。
+func paper_need(base):
+ return maxi(1,roundi(float(base)*tech_tree.paper_threshold_mult(s.who)*focus.mod("paper_threshold",s.who)))
+
 func any_intel():
  for i in 7:
   if i!=s.who and s.n[i].get("intel",false):return true
@@ -1984,6 +2277,7 @@ func request_aid(i):
   u.tag="盟军"
   battle.check_rank(u)
  note(NAMES[i]+"派出 4 名精锐盟军驰援（4 天）")
+ s.stat_ally_aid=int(s.get("stat_ally_aid",0))+1
  return true
 
 

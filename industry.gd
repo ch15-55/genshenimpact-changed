@@ -16,7 +16,11 @@ func bind(game):
    w.cost=int(w.kind<10)
 func prepare(c):
  c.merge({shifts=[],labor=0.0})
-func limit(c):return 4+floori(c.pop/10.0)+(3 if c.idx<7 else 0)
+func limit(c):
+ var extra=0
+ # 须弥专属「赤王古机关矩阵」（u_sum_3）：每座城市额外 +2 功能用地。
+ if c.f>=0 and c.f<8 and g.get("tech_tree")!=null:extra+=g.tech_tree.land_bonus(c.f)
+ return 4+floori(c.pop/10.0)+(3 if c.idx<7 else 0)+extra
 func used(c):
  var n=0
  for k in TYPES:n+=c.build[k]+g.pending(c,k)
@@ -32,7 +36,13 @@ func title(c):
  return "大都会" if c.pop>=100 else ""
 # 统一城市方针的产出修正（索引对应 court.POLICY 0..6）。
 func harvest(c):return [1,1,1.10,1.25][mini(3,c.build[0])]*[1.0,1.0,1.25,0.80,1.0,1.0,1.0][clampi(int(c.policy),0,6)]
-func growth(c):return (1.15 if c.build[0]>=3 else 1.0)*(1.20 if c.policy==2 else 1.0)*g.tech_tree.growth_mult(c.f)
+func growth(c):
+ var m=(1.15 if c.build[0]>=3 else 1.0)*(1.20 if c.policy==2 else 1.0)*g.tech_tree.growth_mult(c.f)
+ # 国策人口增长加成（national_focus growth_mult 持续修正）。
+ if g.get("focus_tree")!=null:
+  var fg=float(g.focus_tree.mod("growth_mult",c.f))
+  if fg>0.0:m*=1.0+fg
+ return m
 func output(c):return (1.0+.1*maxi(0,c.build[1]+c.build[2]-2))*[1.0,1.0,0.85,1.25,1.0,0.85,1.0][clampi(int(c.policy),0,6)]
 func train(c,u):
  var b=c.build[5]
@@ -65,8 +75,8 @@ func power(c):
  var base=(15+.25*mini(c.pop,40)+average(c))*mood(c)*(1.15 if c.policy==3 else 1.0)*(1.15 if n>=6 else (1.1 if n==5 else 1.0))
  # 枫丹 · 发条律庭枢纽：全国城市日生产力 +25%
  if c.f==g.s.who and g.progression.wonder_active(4):base*=1.25
- # 晶核工坊（ind_3）：全国生产力 +20%
- base*=g.tech_tree.productivity_mult(c.f)
+ # 晶核工坊（ind_3）：全国生产力 +20%；国策永久加成：全国生产力。
+ base*=g.tech_tree.productivity_mult(c.f)*g.focus_tree.production_mult(c.f)
  return base
 func price(k,n):
  if k>=10:return 20.0 if k==10 else 25.0
@@ -80,11 +90,14 @@ func rate(c,k):
  var bonus=.65 if g.alive(0) else 1.0
  if g.s.who==2 and f==2 and k in [5,10,11]:bonus*=1.5
  if k>=10 and k<17:
-  # 军事要塞：训练速度 +25%；军阵操典（mil_2）：全国训练速度 +25%。
+  # 军事要塞：训练速度 +25%；军阵操典（mil_2）等科技训练加成与国策 train_speed 修正。
   bonus*=[0,1,1.2,1.35,1.45,1.5][c.build[5]]*(1.25 if c.policy==4 else 1.0)*g.tech_tree.train_speed_mult(f)
+  if g.get("focus_tree")!=null:
+   var ft=float(g.focus_tree.mod("train_speed",f))
+   if ft>0.0:bonus*=1.0+ft
   return minf(2.5,sqrt(p)*bonus*g.wild.impairment(c,5))
- # 水车锯木（ind_1）：全国施工与建造速度 +20%。
- bonus*=g.tech_tree.build_speed(f)*(1.4 if f==4 else 1.0)
+ # 水车锯木（ind_1）：全国施工与建造速度 +20%；国策建造速度加成。
+ bonus*=g.tech_tree.build_speed(f)*g.focus_tree.build_mult(f)*(1.4 if f==4 else 1.0)
  if g.court.trait_at(c)=="craft":bonus*=1.0+0.15*g.court.trait_power(c)
  # 军事要塞：民用施工（非城墙/兵营）−20%。
  if c.policy==4 and k not in [4,5]:bonus*=.8

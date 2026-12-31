@@ -285,10 +285,18 @@ func hud():
   if order>=0:tag("左键选择"+ORDERS[order]+"地点    ·    Esc 取消",Vector2(640,109),GOLD,16)
  # F3 性能统计条：左对齐锚定在左导航条右侧、世界局势芯片正下方（x=110 / y=140），避开世界芯片与「命运织机」按钮
  if stats:
-  var perf_msg="%d FPS   /   %d 单位   /   %d 居民"%[Engine.get_frames_per_second(),s.units.size(),s.cities.reduce(func(v,c):return v+c.people.size(),0)]
+  # F3 性能监控：FPS / 平滑帧耗时 ms / 存活单位数 / 当前 Y-Sort 实体数 / 活跃像素粒子数
+  var pcount=0
+  for sl in fx_particles:
+   if sl[0]:pcount+=1
+  var perf_msg="%d FPS  /  %.1f ms  /  单位 %d  /  Y-Sort %d  /  粒子 %d"%[int(Engine.get_frames_per_second()),perf_ms,s.units.size(),ysort_buf.size(),pcount]
   var perf_w=font.get_string_size(perf_msg,0,-1,13).x+16.0
   tag(perf_msg,Vector2(110.0+perf_w*.5,140.0),PAPER,13)
  if attack_move:tag("攻击移动 · 左键选择目标地点    ·    Esc 取消",Vector2(640,109),RED,16)
+ # 神明威压：主角被 8 名以上敌人近身围困时，悬浮于底部中控台上方的高亮状态胶囊。
+ if tab<0 and not observing and progression.awe_active():
+  var awe_beat=0.5+0.5*sin(time*6.0)
+  tag("神明威压  ·  震慑 %d 敌  ·  减伤 %d%%"%[progression.awe_count(),roundi((1.0-progression.awe_damage_mult())*100.0)],Vector2(335,608),Color(1.0,0.82+0.12*awe_beat,0.46),14,true)
  # ---- 底部居中悬浮中控台（三组圆角玻璃卡片，总宽 1040px，距底 10px） ----
  var f=s.who
  var active=player.active>s.t
@@ -348,7 +356,7 @@ func hud():
  # 3) 编队卡
  card(902,624,258,86,"glass")
  draw_rect(Rect2(905,634,3,66),Color("77e5c7aa"))
- txt("编队 %d/%d"%[roster_army().size(),FOLLOW_LIMIT],916,641,13,GOLD)
+ txt("编队 %d/%d"%[roster_army().size(),follow_limit(s.who)],916,641,13,GOLD)
  inspect_number(Rect2(912,626,72,20),"随从编队",["靠近士兵按 F，或框选后点入队。","全选仅选中编队内的随从。"])
  # v1.0-rc2：元素共鸣迷你色点徽章（最多 2 个，悬停查看效果）
  var rres=progression.resonance()

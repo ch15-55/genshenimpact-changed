@@ -45,6 +45,11 @@ const CIV_RIGHT=Rect2(922,54,350,654)
 const PX_SCALE=3
 
 var cfg_quality=1          # 0 标准像素 / 1 精致 HD-2D（持久化 settings.cfg）
+var cfg_daynight=true      # 昼夜光影与夜景灯火开关（持久化 settings.cfg 的 [video] daynight）
+var hover_build_kind=-1    # Civ 6 建造抽屉悬停建筑（地图预览消费后每帧重置，随后抽屉重新写入）
+var hitstop_left=0.0       # 视觉微顿帧剩余秒数（仅视觉时钟减速，headless 自动跳过）
+var dash_ghosts=[]         # 主角 Shift 元素闪避残影 [from,to,at,who]
+var perf_ms=16.7           # F3 平滑帧耗时（毫秒）
 var fog_sprite=Sprite2D.new()
 var hd_tex={}              # 缓存升级后的贴图：heroes/troops/enemies/palace/sigils/fauna/wild/tiles/small/sprites/portraits
 var fx_particles=[]        # 战斗像素粒子池（由 render_layer.gd 驱动）
@@ -61,6 +66,20 @@ const HEROES_TEX=preload("res://art/heroes_sheet.png")
 const TROOPS_TEX=preload("res://art/troops_sheet.png")
 
 const ENEMIES_TEX=preload("res://art/enemies_sheet.png")
+
+const BUILDINGS_TEX=preload("res://art/buildings_sheet.png")
+
+const TOWNS_TEX=preload("res://art/towns_sheet.png")
+
+const CAPITALS_HD_TEX=preload("res://art/capitals_hd.png")
+
+const CITIZENS_TEX=preload("res://art/citizens_sheet.png")
+
+const PROPS_HD_TEX=preload("res://art/props_hd.png")
+
+const COURT_HD_TEX=preload("res://art/court_hd.png")
+
+const TECH_EMBLEMS_TEX=preload("res://art/tech_emblems.png")
 
 var dawn=preload("res://art/dawn.png")
 
@@ -315,6 +334,17 @@ var army_kind=10          # 10 正规步兵 / 11 正规弓兵 / 12 雇佣步兵
 var recruit_page=0        # 征募页城市列表翻页
 var army_focus_city=-1    # 从地图兵营 F 跳转时高亮的城市
 var ruin_back=-1          # 遗迹详情返回目标：32 = 全局科技树
+# ---- 科技树（tab 32）与国策树（tab 34）的平移状态 ----
+var tech_scroll_x=0.0     # 科技树横向滚动偏移（px）
+var tech_drag=false       # 鼠标拖拽平移科技树中
+var tech_drag_at=0.0
+var tech_drag_scroll=0.0
+var tech_era=0            # 当前高亮的时代横标（按滚动位置自动推导）
+var focus_scroll=Vector2.ZERO  # 国策树二维平移偏移（px）
+var focus_drag=false      # 鼠标拖拽平移国策树中
+var focus_drag_at=Vector2.ZERO
+var focus_drag_scroll=Vector2.ZERO
+const TECH_EMBLEMS=preload("res://art/tech_emblems.png")
 # 方案 A：全势力统一使用 40×40 像素头像，不再为蒙德单独挂 Sprite2D 立绘（避免画风不一致与遮挡 Tooltip）。
 
 var tiles=preload("res://art/district.png")
@@ -525,6 +555,15 @@ func ui_ready():
  st.axis_stretch_vertical=StyleBoxTexture.AXIS_STRETCH_MODE_STRETCH
  ui["scroll"]=st
 
+var cfg_edge_pan=true       # HOI4 式边缘滚屏开关（持久化 settings.cfg 的 [video] edge_pan）
+var shore_l=Sprite2D.new()  # 地形东西循环左克隆精灵（由 main.gd build_shore 挂载）
+var shore_r=Sprite2D.new()  # 地形东西循环右克隆精灵
+var fog_l=Sprite2D.new()    # 战争迷雾东西循环左克隆精灵（由 main.gd build_fog 挂载）
+var fog_r=Sprite2D.new()    # 战争迷雾东西循环右克隆精灵
+
+func wrap_dx(wx:float, ref_x:float=cam.x) -> float: return fposmod(wx-ref_x+SIZE.x*0.5, SIZE.x)-SIZE.x*0.5
+func wrap_in_x(rect:Rect2, half_w:float) -> bool: return absf(wrap_dx(rect.get_center().x, cam.x)) <= half_w + rect.size.x*0.5
+
 func card(x,y,w,h,variant="paper"):
  draw_style_box(ui[variant],Rect2(x,y,w,h))
 
@@ -561,6 +600,33 @@ func wrap_px(text,maxw,sz=15):
    else:cur=test
   out.append(cur)
  return out
+
+func chip(text,x,y,accent,sz=10,align=0,txt_color=Color("fff8e8")):
+ var s_=str(text)
+ var tw=font.get_string_size(s_,HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x
+ var w=tw+14.0
+ var h=float(maxi(17,sz+8))
+ var px=x if align==0 else (x-w*.5 if align==1 else x-w)
+ var key="chip_%s_%d" % [accent.to_html(false),sz]
+ if not ui.has(key):
+  ui[key]=_sb_flat(Color(accent.r,accent.g,accent.b,.93),Color(1,1,1,.24),1,6,0)
+ draw_style_box(ui[key],Rect2(px,y-h*.5,w,h))
+ draw_string(font,Vector2(px+7,y+sz*.36),s_,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,txt_color)
+ return w
+
+func emblem(idx,x,y,diam):
+ var cell=float(TECH_EMBLEMS.get_width())/4.0
+ var ci=posmod(int(idx),16)
+ var cx=float(ci%4)*cell
+ var cy=float(floori(ci/4.0))*cell
+ draw_texture_rect_region(TECH_EMBLEMS,Rect2(x-diam*.5,y-diam*.5,diam,diam),Rect2(cx,cy,cell,cell))
+
+func _emblem_tinted(idx,x,y,diam,tint=Color.WHITE):
+ var cell=float(TECH_EMBLEMS.get_width())/4.0
+ var ci=posmod(int(idx),16)
+ var cx=float(ci%4)*cell
+ var cy=float(floori(ci/4.0))*cell
+ draw_texture_rect_region(TECH_EMBLEMS,Rect2(x-diam*.5,y-diam*.5,diam,diam),Rect2(cx,cy,cell,cell),tint)
 
 func sigil(index,x,y,diam=28):
  var u=SIGILS.get_width()/4.0
@@ -743,7 +809,7 @@ func current_rail_rect():return RAIL_RECT if drawer else RAIL_MIN_RECT
 func panel_style(t):
  if t==8 or (t==0 and sub==0):return "civ_city"
  if t==0 or t in [1,11,16,19,20,21,23,25,27,31]:return "drawer_narrow"
- if t in [2,7,32,33]:return "drawer_wide"
+ if t in [2,7,32,33,34]:return "drawer_wide"
  return "modal"
 
 func drawer_frame(rect,title,sigil_idx=11):
@@ -797,6 +863,11 @@ func shake(power=4.0):
  else:shake_power=maxf(shake_power,power)
  shake_until=time+0.16
 
+# 视觉微顿帧：只让渲染时钟短暂减速，不冻结模拟计时；headless 下直接忽略，保证回归零影响。
+func request_hitstop(sec=0.03):
+ if DisplayServer.get_name()=="headless":return
+ hitstop_left=maxf(hitstop_left,clampf(sec,0.025,0.045))
+
 func update_shake():
  if not cfg_shake or time>=shake_until:
   shake_vec=Vector2.ZERO
@@ -837,3 +908,360 @@ func prepare_hd_textures():pass
 func world_atmosphere():pass
 
 func spawn_pixel_burst(_p,_col,_count=10,_speed=55.0):pass
+
+# ============================ 华丽视觉原语（维多利亚 3 × 文明 6 × HOI4 插画风） ============================
+# 六个核心管理界面（科技树 / 国策树 / 外交 / 人才 / 城市方针 / 军务与世界局势）共用的深色插画风底板。
+# 约定：下列 d* 原语一律不经过 paper_mode 调色，深底浅字高对比；纯程序绘制，headless 安全。
+
+# 直出文本宽度（不经过 paper_mode）。
+func dtw(text,sz=12,fancy=false):
+ return (titlefont if fancy else font).get_string_size(str(text),HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x
+
+# 按最大宽度自动收缩字号（最小 min_sz）。
+func fit_txt(text,maxw,base,min_sz=9):
+ var sz=base
+ var t=str(text)
+ while sz>min_sz and dtw(t,sz)>maxw:sz-=1
+ return sz
+
+# 统一深色面板：即时改写的共享 StyleBoxFlat（radius / 描边 / 阴影），每次绘制后立即消费。
+func dpanel(rect,bg,border=Color(0,0,0,0),radius=8,bw=1,sh=0,shc=Color(0,0,0,0),sho=Vector2.ZERO):
+ if not ui.has("dsb"):ui["dsb"]=_sb_flat(bg,border,bw,radius,sh,shc,sho)
+ var sb:StyleBoxFlat=ui["dsb"]
+ sb.bg_color=bg
+ sb.border_color=border
+ sb.border_width_left=bw
+ sb.border_width_right=bw
+ sb.border_width_top=bw
+ sb.border_width_bottom=bw
+ sb.set_corner_radius_all(radius)
+ sb.shadow_size=sh
+ sb.shadow_color=shc
+ sb.shadow_offset=sho
+ sb.anti_aliasing=true
+ draw_style_box(sb,rect)
+
+# 水平 / 垂直四角渐变（深空底板、丝绸、横幅光泽底层）。
+func dgrad_h(rect,c_left,c_right):
+ draw_polygon(PackedVector2Array([rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]),PackedColorArray([c_left,c_right,c_right,c_left]))
+
+func dgrad_v(rect,c_top,c_bot):
+ draw_polygon(PackedVector2Array([rect.position,Vector2(rect.end.x,rect.position.y),rect.end,Vector2(rect.position.x,rect.end.y)]),PackedColorArray([c_top,c_top,c_bot,c_bot]))
+
+# 直出文字：x 为锚点（align 0 左 / 1 中 / 2 右），y 为字顶参考；shadow.a<=0 关闭描影。
+func dtxt(msg,x,y,sz,c,align=0,fancy=false,shadow=Color(0.01,0.03,0.05,0.78)):
+ var ft=titlefont if fancy else font
+ var text=str(msg)
+ var w=ft.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x
+ var px=x if align==0 else (x-w*.5 if align==1 else x-w)
+ var py=y+sz*.36
+ if shadow.a>0.0:draw_string(ft,Vector2(px+1.0,py+1.6),text,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,shadow)
+ draw_string(ft,Vector2(px,py),text,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,c)
+ return w
+
+# 通用 HD 精灵表单元格绘制（cols×rows 等分，mipmap 贴图由 hd_tex 提供）。
+func dsheet(key,fallback,cols,rows,idx,rect,mod=Color.WHITE):
+ var tex=hd_tex.get(key,fallback)
+ if tex==null:return
+ var total=int(cols)*int(rows)
+ var i=clampi(int(idx),0,total-1)
+ var cw=float(tex.get_width())/float(cols)
+ var ch=float(tex.get_height())/float(rows)
+ var src=Rect2(float(i%int(cols))*cw,floori(float(i)/float(cols))*ch,cw,ch)
+ draw_texture_rect_region(tex,rect,src,mod)
+
+# 深色底上的精致胶囊标签（filled=true 为彩色实心，false 为半透明描边）。
+func dchip(text,x,y,accent,sz=10,align=0,filled=false,txt_col=null):
+ var s=str(text)
+ var tw=dtw(s,sz)
+ var w=tw+14.0
+ var h=float(maxi(17,sz+8))
+ var px=x if align==0 else (x-w*.5 if align==1 else x-w)
+ dpanel(Rect2(px,y-h*.5,w,h),Color(accent.r,accent.g,accent.b,0.92 if filled else 0.17),Color(accent.r,accent.g,accent.b,0.95 if filled else 0.62),6,1.0)
+ var tc=txt_col if txt_col!=null else (Color("1a1208") if filled else accent.lightened(0.45))
+ dtxt(s,px+w*.5,y,sz,tc,1,false,Color(0,0,0,0.0))
+ return w
+
+# 金线分隔：两端渐隐 + 中央菱形铆钉。
+func ddivider(x0,x1,y,col=Color("d7ae6288"),rivet=true):
+ var mx=(x0+x1)*.5
+ var c0=Color(col.r,col.g,col.b,0.0)
+ var cm=Color(col.r,col.g,col.b,col.a)
+ draw_polygon(PackedVector2Array([Vector2(x0,y-0.6),Vector2(mx,y-0.6),Vector2(mx,y+0.6),Vector2(x0,y+0.6)]),PackedColorArray([c0,cm,cm,c0]))
+ draw_polygon(PackedVector2Array([Vector2(mx,y-0.6),Vector2(x1,y-0.6),Vector2(x1,y+0.6),Vector2(mx,y+0.6)]),PackedColorArray([cm,c0,c0,cm]))
+ if rivet:mark(mx,y,col.lightened(0.25),3.0)
+
+# ---- 原语 1：鎏金彩绘科技圆徽章（tech_emblems.png 4×4×128） ----
+# slot 可为 0..15 槽位，或任意字符串（按稳定散列落到 0..15，供国策节点复用）。
+func emblem_slot_index(slot):
+ if typeof(slot)==TYPE_STRING or typeof(slot)==TYPE_STRING_NAME:
+  var h=0
+  var s=str(slot)
+  for i in s.length():h=(h*131+s.unicode_at(i))%9973
+  return h%16
+ return posmod(int(slot),16)
+
+func draw_tech_emblem(slot,center,diam,tint=Color.WHITE):
+ var idx=emblem_slot_index(slot)
+ var tex=hd_tex.get("tech_emblems",TECH_EMBLEMS_TEX)
+ if tex==null:return
+ var cell=float(tex.get_width())/4.0
+ var src=Rect2(float(idx%4)*cell,float(idx/4)*cell,cell,cell)
+ var c=Vector2(round(center.x),round(center.y))
+ draw_texture_rect_region(tex,Rect2(c-Vector2(diam*.5,diam*.5),Vector2(diam,diam)),src,tint)
+
+# 常数：科技节点 icon → 徽章槽位（直接取 nd.icon，0..15）；缺省按分支取色。
+
+# ---- 原语 2：黄铜雕花四角（L 形折角 + 内嵌菱形铆钉） ----
+func draw_ornate_corners(rect,col=Color("d7ae62cc"),sz=11.0):
+ var x0=rect.position.x
+ var y0=rect.position.y
+ var x1=rect.end.x
+ var y1=rect.end.y
+ var sh=Color(0.01,0.03,0.05,col.a*0.5)
+ var corners=[[x0,y0,1.0,1.0],[x1,y0,-1.0,1.0],[x0,y1,1.0,-1.0],[x1,y1,-1.0,-1.0]]
+ for cn in corners:
+  var cx=float(cn[0])
+  var cy=float(cn[1])
+  var dx=float(cn[2])
+  var dy=float(cn[3])
+  var px=cx+dx*2.0
+  var py=cy+dy*2.0
+  var ax=px+dx*sz
+  var ay=py+dy*sz
+  # 暗影底 + 主 L 折角
+  draw_line(Vector2(px+1.2,py+1.5),Vector2(ax+1.2,py+1.5),Color(sh.r,sh.g,sh.b,sh.a*0.8),2.6,true)
+  draw_line(Vector2(px+1.2,py+1.5),Vector2(px+1.2,ay+1.5),Color(sh.r,sh.g,sh.b,sh.a*0.8),2.6,true)
+  draw_line(Vector2(px,py),Vector2(ax,py),col,2.2,true)
+  draw_line(Vector2(px,py),Vector2(px,ay),col,2.2,true)
+  # 内嵌复线
+  var c2=Color(col.r,col.g,col.b,col.a*0.52)
+  var px2=cx+dx*5.6
+  var py2=cy+dy*5.6
+  draw_line(Vector2(px2,py2),Vector2(px2+dx*(sz-3.6),py2),c2,1.0,true)
+  draw_line(Vector2(px2,py2),Vector2(px2,py2+dy*(sz-3.6)),c2,1.0,true)
+  # 折角端小菱形 + 内嵌菱形铆钉
+  mark(ax,py,Color(col.r,col.g,col.b,col.a*0.92),2.0)
+  mark(px,ay,Color(col.r,col.g,col.b,col.a*0.92),2.0)
+  var rx=px2+dx*2.4
+  var ry=py2+dy*2.4
+  mark(rx,ry,col.lightened(0.28),3.0)
+  mark(rx,ry,Color(col.r*0.42,col.g*0.34,col.b*0.22,minf(1.0,col.a+0.15)),1.2)
+
+# ---- 原语 3：垂挂燕尾丝绸国旗（金色横杆 + 流苏球 / 国色渐变主绸 / 金色双细边刺绣 / 元素菱形光徽） ----
+# f_idx 0..7（七国 + 星旅盟）；sigil_idx>=0 时中央改嵌指定 sigil 图标。
+func draw_silk_banner(x,y,w,h,f_idx,sigil_idx=-1):
+ var f=clampi(int(f_idx),0,7)
+ var ec=Color(FLAG[f])
+ var base=Color(ec.r,ec.g,ec.b)
+ base.s=clampf(base.s*1.18,0.0,1.0)
+ base.v=clampf(base.v*0.86,0.0,1.0)
+ var sx=maxf(2.5,w*0.085)
+ var cx0=x+sx
+ var cx1=x+w-sx
+ var ct=y+h*0.105
+ var cb=y+h-1.5
+ var mx=(cx0+cx1)*.5
+ var nh=clampf(h*0.17,4.0,h*0.24)
+ var top=base.lightened(0.24)
+ var mid=base
+ var bot=base.darkened(0.44)
+ var tip=base.darkened(0.20)
+ # 投影
+ draw_colored_polygon(PackedVector2Array([Vector2(cx0+1.6,ct+2.2),Vector2(cx1+1.6,ct+2.2),Vector2(cx1+1.6,cb+2.2),Vector2(mx+1.6,cb-nh+2.2),Vector2(cx0+1.6,cb+2.2)]),Color(0,0,0,0.34))
+ # 主绸：燕尾形五边形，按顶点插值做上亮下深的丝绸渐变
+ draw_polygon(PackedVector2Array([Vector2(cx0,ct),Vector2(cx1,ct),Vector2(cx1,cb),Vector2(mx,cb-nh),Vector2(cx0,cb)]),PackedColorArray([top,top,bot,tip,mid]))
+ # 绸面垂坠明暗褶
+ var cw=cx1-cx0
+ var light=Color(1,1,1,0.11)
+ var dark=Color(0,0,0,0.18)
+ draw_colored_polygon(PackedVector2Array([Vector2(cx0+cw*0.16,ct),Vector2(cx0+cw*0.36,ct),Vector2(cx0+cw*0.34,cb-2.0),Vector2(cx0+cw*0.14,cb-2.0)]),light)
+ draw_colored_polygon(PackedVector2Array([Vector2(cx0+cw*0.56,ct),Vector2(cx0+cw*0.70,ct),Vector2(cx0+cw*0.70,cb-1.0),Vector2(cx0+cw*0.56,cb-1.0)]),dark)
+ draw_colored_polygon(PackedVector2Array([Vector2(cx0+cw*0.80,ct),Vector2(cx0+cw*0.88,ct),Vector2(cx0+cw*0.88,cb-1.0),Vector2(cx0+cw*0.80,cb-1.0)]),Color(1,1,1,0.07))
+ # 斜向丝绸高光
+ draw_colored_polygon(PackedVector2Array([Vector2(cx0,ct+h*0.20),Vector2(cx1,ct+h*0.06),Vector2(cx1,ct+h*0.15),Vector2(cx0,ct+h*0.30)]),Color(1,1,1,0.07))
+ # 金色双细边刺绣
+ var gold=Color("f5d78c")
+ var b1=clampf(w*0.055,1.8,3.2)
+ var e1=Color(gold.r,gold.g,gold.b,0.92)
+ draw_polyline(PackedVector2Array([Vector2(cx0+b1,ct+b1*0.7),Vector2(cx1-b1,ct+b1*0.7),Vector2(cx1-b1,cb-b1*1.25),Vector2(mx,cb-nh+b1*0.95),Vector2(cx0+b1,cb-b1*1.25),Vector2(cx0+b1,ct+b1*0.7)]),e1,maxf(1.0,w*0.024),true)
+ var b2=b1+clampf(w*0.045,1.5,2.4)
+ var e2=Color(gold.r,gold.g,gold.b,0.46)
+ draw_polyline(PackedVector2Array([Vector2(cx0+b2,ct+b2*0.7),Vector2(cx1-b2,ct+b2*0.7),Vector2(cx1-b2,cb-b2*1.2),Vector2(mx,cb-nh+b2*0.92),Vector2(cx0+b2,cb-b2*1.2),Vector2(cx0+b2,ct+b2*0.7)]),e2,maxf(0.8,w*0.016),true)
+ # 中央徽记：元素菱形光徽，或指定 sigil
+ var ey=ct+(cb-nh*0.45-ct)*0.46
+ var rd=clampf(minf(w*0.30,h*0.30),5.5,18.0)
+ var glow=0.5+0.5*sin(time*2.2+float(f)*1.3)
+ draw_circle(Vector2(mx,ey),rd*1.42,Color(ec.r,ec.g,ec.b,0.16+0.07*glow))
+ draw_arc(Vector2(mx,ey),rd*1.16,0,TAU,28,Color(gold.r,gold.g,gold.b,0.88),maxf(1.0,w*0.028),true)
+ draw_arc(Vector2(mx,ey),rd*0.96,0,TAU,24,Color(0.03,0.09,0.13,0.55),maxf(2.0,rd*0.24),true)
+ draw_circle(Vector2(mx,ey),rd*0.82,Color(0.035,0.09,0.125,0.92))
+ if sigil_idx>=0:
+  sigil(sigil_idx,mx,ey,rd*1.46)
+ else:
+  var d1=rd*0.74
+  mark(mx,ey,Color("fff1cf"),d1)
+  mark(mx,ey,Color(ec.r*0.55,ec.g*0.55,ec.b*0.55).lerp(Color("fff6dc"),0.35),d1*0.68)
+  mark(mx,ey,Color(1,1,1,0.85),d1*0.26)
+  draw_circle(Vector2(mx-rd*0.34,ey-rd*0.34),maxf(0.9,rd*0.10),Color(1,1,1,0.85))
+ # 金色横杆 + 两端流苏球
+ var ry=y+h*0.045
+ var rh=maxf(3.0,h*0.052)
+ var rx0=x+w*0.035
+ var rx1=x+w-w*0.035
+ dpanel(Rect2(rx0-1.0,ry-1.0,rx1-rx0+2.0,rh+2.0),Color(0.12,0.08,0.03,0.9),Color(0,0,0,0),3,1)
+ dgrad_v(Rect2(rx0,ry,rx1-rx0,rh),Color("ffe6a8"),Color("a5762c"))
+ draw_line(Vector2(rx0+2.0,ry+rh*0.32),Vector2(rx1-2.0,ry+rh*0.32),Color(1,0.98,0.86,0.7),maxf(0.8,rh*0.18),true)
+ # 杆下鎏金小流苏
+ var tick=maxf(2.5,w*0.09)
+ var tx=cx0+2.0
+ while tx<cx1-2.0:
+  draw_line(Vector2(tx,ry+rh),Vector2(tx,ct+maxf(2.0,h*0.028)),Color(gold.r,gold.g,gold.b,0.55),maxf(0.8,w*0.012),true)
+  tx+=tick
+ for bx in [rx0,rx1]:
+  var br=maxf(2.6,h*0.048)
+  var drop=maxf(5.5,h*0.11)
+  # 垂绳与流苏球
+  draw_line(Vector2(bx,ry+rh*0.5),Vector2(bx,ry+rh*0.5+drop),Color(gold.r,gold.g,gold.b,0.85),maxf(1.0,w*0.022),true)
+  draw_circle(Vector2(bx,ry+rh*0.5+drop+br*0.4),br*0.78,Color("d7ae62"))
+  draw_circle(Vector2(bx,ry+rh*0.5+drop+br*0.4),br*0.40,Color("fff1cf"))
+  # 杆端鎏金球
+  draw_circle(Vector2(bx,ry+rh*0.5),br,Color("8a6224"))
+  draw_circle(Vector2(bx,ry+rh*0.5),br*0.86,Color("e3bc6c"))
+  draw_circle(Vector2(bx-br*0.28,ry+rh*0.5-br*0.28),br*0.36,Color("fff4d4"))
+
+# ---- 原语 4：维多利亚 3 式插画横幅（国家渐变 + 主城剪影 + 丝绸国旗 + 执政神立绘 + 黄铜四角 + 奶金标题） ----
+func draw_hero_banner_header(rect,f_idx,title,subtitle):
+ var f=clampi(int(f_idx),0,7)
+ var ec=Color(FLAG[f])
+ var r=rect
+ # 外框：深海青墨底 + 鎏金边 + 柔和投影
+ dpanel(r,Color("081a24f7"),Color("d7ae62c8"),8,1.2,10,Color(0,0,0,0.42),Vector2(0,4))
+ var inner=r.grow(-5.0)
+ # 渐变底：左深青墨 → 右国家元素色（暗调）
+ var cl=Color("0a2030")
+ var cr=Color(ec.r*0.44,ec.g*0.44,ec.b*0.44)
+ var cm=cl.lerp(cr,0.42)
+ var iy=inner.position.y
+ var ih=inner.size.y
+ draw_polygon(PackedVector2Array([Vector2(inner.position.x,iy),Vector2(inner.position.x+inner.size.x*0.5,iy),Vector2(inner.position.x+inner.size.x*0.5,iy+ih),Vector2(inner.position.x,iy+ih)]),PackedColorArray([cl,cm,cm,cl]))
+ draw_polygon(PackedVector2Array([Vector2(inner.position.x+inner.size.x*0.5,iy),Vector2(inner.end.x,iy),Vector2(inner.end.x,iy+ih),Vector2(inner.position.x+inner.size.x*0.5,iy+ih)]),PackedColorArray([cm,cr,cr,cm]))
+ # 顶部柔光 + 底部压暗，增强插画层次
+ dgrad_v(Rect2(inner.position.x,inner.position.y,inner.size.x,ih*0.42),Color(1,1,1,0.07),Color(1,1,1,0.0))
+ dgrad_v(Rect2(inner.position.x,inner.end.y-ih*0.36,inner.size.x,ih*0.36),Color(0,0,0,0.0),Color(0.01,0.03,0.05,0.42))
+ # 右侧 12–18% 透明度本国高清主城剪影
+ var cap_sz=ih*1.16
+ var cap_x=inner.end.x-cap_sz*0.88
+ var cap_y=inner.position.y+(ih-cap_sz)*0.5-ih*0.04
+ dsheet("capitals_hd",CAPITALS_HD_TEX,4,2,f,Rect2(cap_x,cap_y,cap_sz,cap_sz),Color(1,1,1,0.17))
+ # 主城前再叠一层国家色薄雾，保证剪影融入底色
+ dgrad_h(Rect2(inner.end.x-ih*0.70,inner.position.y,ih*0.70,ih),Color(cr.r,cr.g,cr.b,0.0),Color(cr.r,cr.g,cr.b,0.34))
+ # 左侧垂挂丝绸国旗 + 执政神全身高清立绘
+ var flag_w=clampf(ih*0.50,34.0,52.0)
+ var flag_x=r.position.x+11.0
+ draw_silk_banner(flag_x,r.position.y+6.0,flag_w,ih-8.0,f)
+ # 执政神立绘：元素色光晕 + 金环 + 全身像
+ var hero_sz=ih*1.02
+ var hero_x=flag_x+flag_w+2.0
+ var hero_y=r.position.y+(ih-hero_sz)*0.5+0.5
+ var hc=Vector2(hero_x+hero_sz*0.5,hero_y+hero_sz*0.52)
+ var pulse=0.5+0.5*sin(time*1.8+float(f))
+ draw_circle(hc,hero_sz*0.40,Color(ec.r,ec.g,ec.b,0.16+0.05*pulse))
+ draw_arc(hc,hero_sz*0.40,0,TAU,36,Color(ec.r,ec.g,ec.b,0.50),1.6,true)
+ draw_arc(hc,hero_sz*0.43,0,TAU,36,Color("d7ae6288"),1.0,true)
+ dsheet("heroes",HEROES_TEX,4,2,f,Rect2(hero_x,hero_y,hero_sz,hero_sz))
+ # 标题 + 副标题（奶金，自动限宽在左侧 58%）
+ var tx=hero_x+hero_sz+4.0
+ var maxw=maxf(160.0,r.end.x-tx-r.size.x*0.30)
+ var tsz=fit_txt(str(title),maxw,23,15)
+ dtxt(str(title),tx,r.position.y+ih*0.20,tsz,Color("fff0cc"),0,true)
+ var fsz=fit_txt(str(subtitle),maxw,11,9)
+ dtxt(str(subtitle),tx,r.position.y+ih*0.20+tsz+8.0,fsz,Color("ecd6a6"),0,false,Color(0.01,0.03,0.05,0.62))
+ # 金线 + 菱形装饰
+ var ly=r.position.y+ih*0.20+tsz+8.0+fsz+9.0
+ if ly<r.end.y-9.0:
+  draw_line(Vector2(tx,ly),Vector2(tx+minf(maxw*0.62,180.0),ly),Color(0.85,0.68,0.38,0.62),1.0,true)
+  mark(tx,ly,Color("ffe0a0"),2.6)
+  draw_line(Vector2(tx+10.0,ly),Vector2(tx+minf(maxw*0.42,120.0),ly),Color(0.85,0.68,0.38,0.34),1.0,true)
+ # 黄铜四角 + 内框细线
+ draw_rect(inner,Color(0.85,0.68,0.40,0.30),false,1.0)
+ draw_ornate_corners(r,Color("e2bb70d8"),12.0)
+
+# ---- 原语 5：科技树 / 国策树发光能量流动连线 ----
+func _poly_len(pts):
+ var total=0.0
+ for i in range(1,pts.size()):total+=pts[i-1].distance_to(pts[i])
+ return total
+
+func _poly_at(pts,d):
+ var left=d
+ for i in range(1,pts.size()):
+  var a=pts[i-1]
+  var b=pts[i]
+  var seg=a.distance_to(b)
+  if left<=seg or i==pts.size()-1:
+   var t=0.0 if seg<=0.0001 else clampf(left/seg,0.0,1.0)
+   return a.lerp(b,t)
+  left-=seg
+ return pts[pts.size()-1]
+
+func _dashed_poly(pts,col,width=1.4,dash=4.0,gap=4.0):
+ var period=dash+gap
+ var cursor=0.0
+ for i in range(1,pts.size()):
+  var a=pts[i-1]
+  var b=pts[i]
+  var seg=a.distance_to(b)
+  if seg<=0.001:continue
+  var dir=(b-a)/seg
+  var pos=0.0
+  while pos<seg-0.001:
+   var phase=fposmod(cursor+pos,period)
+   if phase<dash:
+    var run=maxf(0.4,minf(dash-phase,seg-pos))
+    draw_line(a+dir*pos,a+dir*(pos+run),col,width,true)
+    pos+=run+0.05
+   else:
+    pos+=maxf(0.4,minf(period-phase,seg-pos))+0.05
+  cursor=fposmod(cursor+seg,period)
+
+func draw_flow_line(pts,col,active=false,done=false):
+ if pts.size()<2:return
+ if done:
+  # 已完成：发光翡翠 / 鎏金实线（外晕 + 主芯 + 高光 + 端点光珠）
+  draw_polyline(pts,Color(col.r,col.g,col.b,0.18),7.0,true)
+  draw_polyline(pts,Color(col.r,col.g,col.b,0.88),2.4,true)
+  draw_polyline(pts,Color(minf(1.0,col.r+0.35),minf(1.0,col.g+0.32),minf(1.0,col.b+0.25),0.62),0.9,true)
+  for p in [pts[0],pts[pts.size()-1]]:
+   draw_circle(p,4.6,Color(col.r,col.g,col.b,0.24))
+   draw_circle(p,2.5,Color(minf(1.0,col.r+0.25),minf(1.0,col.g+0.22),minf(1.0,col.b+0.18),0.95))
+ elif active:
+  # 正在研发 / 推进：金色底线上每隔 40px 一组亮金能量光点（带拖尾）沿折线匀速流向目标节点
+  draw_polyline(pts,Color(col.r,col.g,col.b,0.26),3.2,true)
+  draw_polyline(pts,Color(col.r,col.g,col.b,0.62),1.3,true)
+  var total=_poly_len(pts)
+  if total<=0.5:return
+  var spacing=40.0
+  var speed=54.0
+  var shift=fposmod(time*speed,spacing)
+  var n=int(total/spacing)+2
+  for k in n:
+   var d=shift+float(k)*spacing
+   if d>total:continue
+   var fade=clampf(minf(d,total-d)/10.0,0.0,1.0)
+   if fade<=0.03:continue
+   # 拖尾残光
+   for tr in [8.0,4.0]:
+    if d-tr>=0.0:
+     var q=_poly_at(pts,d-tr)
+     draw_circle(q,2.1,Color(1.0,0.80,0.34,0.20*fade))
+     draw_circle(q,1.1,Color(1.0,0.92,0.62,0.42*fade))
+   var p=_poly_at(pts,d)
+   var puls=0.85+0.15*sin(time*6.0+float(k))
+   draw_circle(p,6.6*puls,Color(1.0,0.76,0.26,0.22*fade))
+   draw_circle(p,3.4,Color(1.0,0.84,0.36,0.94*fade))
+   draw_circle(p,1.7,Color(1.0,0.98,0.88,fade))
+ else:
+  # 未解锁 / 未完成：细腻虚暗线
+  _dashed_poly(pts,Color(col.r,col.g,col.b,col.a),1.5,4.0,4.0)
+

@@ -90,6 +90,19 @@ func click_at(scene, pos):
 	ev.position = pos
 	scene._input(ev)
 
+func mouse_btn(scene, idx, pressed, pos):
+	var ev = InputEventMouseButton.new()
+	ev.button_index = idx
+	ev.pressed = pressed
+	ev.position = pos
+	scene._input(ev)
+
+func mouse_move(scene, pos, rel):
+	var ev = InputEventMouseMotion.new()
+	ev.position = pos
+	ev.relative = rel
+	scene._input(ev)
+
 func key_press(scene, code):
 	var ev = InputEventKey.new()
 	ev.keycode = code
@@ -106,7 +119,7 @@ func _run():
 	var tt = scene.tech_tree
 
 	print("== 一、全局科技树数据与前置校验 ==")
-	check("科技树 12 节点", tt.NODES.size() == 12, str(tt.NODES.size()))
+	check("科技树每国 33 项（30 公共 + 3 专属，数据共 54 节点）", tt.NODES.size() == 54 and tt.total(s.who) == 33 and tt.nodes_for(s.who).size() == 33, "%d / total %d" % [tt.NODES.size(), tt.total(s.who)])
 	var ids = []
 	for n in tt.NODES:
 		ids.append(str(n.id))
@@ -119,17 +132,17 @@ func _run():
 	var tiers_ok = true
 	for n in tt.NODES:
 		branches[int(n.branch)] = branches.get(int(n.branch), 0) + 1
-		if int(n.tier) < 0 or int(n.tier) > 2:
+		if int(n.tier) < 0 or int(n.tier) > 6:
 			tiers_ok = false
-	check("4 分支 × 3 阶层", branches.size() == 4 and branches.values().all(func(v): return v == 3) and tiers_ok, str(branches))
+	check("4 公共分支（7/7/8/8 项）+ 本国专属分支（24 项）· 阶层 0..6", branches.size() == 5 and int(branches.get(0, 0)) == 7 and int(branches.get(1, 0)) == 7 and int(branches.get(2, 0)) == 8 and int(branches.get(3, 0)) == 8 and int(branches.get(4, 0)) == 24 and tiers_ok, str(branches))
 	check("ele_3 双前置 ele_2 + ind_2", tt.node("ele_3").req == ["ele_2", "ind_2"])
 	check("费用与基础耗时符合设定", int(tt.node("agri_1").cost) == 55 and is_equal_approx(float(tt.node("agri_1").time), 60.0) and int(tt.node("ele_3").cost) == 160 and is_equal_approx(float(tt.node("ele_3").time), 130.0))
-	var expected_roots = ["agri_1", "ind_1", "mil_1", "ele_1"]
+	var expected_roots = ["agri_1", "ind_1", "mil_1", "ele_1", "u_mond_1", "u_liyue_1", "u_ina_1", "u_sum_1", "u_fon_1", "u_nat_1", "u_sne_1", "u_trav_1"]
 	var roots_ok = true
 	for n in tt.NODES:
 		if (n.req.is_empty()) != (n.id in expected_roots):
 			roots_ok = false
-	check("无前置节点仅 4 条分支首层", roots_ok)
+	check("无前置节点仅 4 条公共分支首层 + 8 国专属首项", roots_ok)
 	s.n[s.who].r[0] = 1000.0
 	check("无前置节点可研，后续节点锁定", tt.available(s.who, "agri_1") and not tt.available(s.who, "agri_2") and not tt.available(s.who, "ind_2"))
 	check("缺少前置不能开研且不扣费", not tt.start(s.who, "agri_2") and is_equal_approx(s.n[s.who].r[0], 1000.0))
@@ -390,7 +403,7 @@ func _run():
 	var keys = []
 	for e in scene.SIDE_ENTRIES:
 		keys.append(str(e[0]))
-	check("左侧政务栏 6 大主入口顺序正确", keys == ["v:cities", "v:build", "v:army", "v:science", "v:talents", "v:foreign"], str(keys))
+	check("左侧政务栏 7 大主入口顺序正确（新增「国策」）", keys == ["v:cities", "v:build", "v:army", "v:science", "v:focus", "v:talents", "v:foreign"], str(keys))
 	check("小地图已彻底移除（无 minimap / mfold 方法）", not scene.has_method("minimap") and not scene.has_method("minimap_fold") and not scene.has_method("mfold"))
 	var inside = true
 	var cols = {}
@@ -399,7 +412,7 @@ func _run():
 		if not scene.SIDE_PANEL.encloses(r): inside = false
 		cols[int(r.position.x)] = true
 		rows[int(r.position.y)] = true
-	check("左侧竖排导航条严格 1 列 × 6 行且全部在 SIDE_PANEL 内", rects.size() == 6 and inside and cols.size() == 1 and rows.size() == 6, "cols=%d rows=%d" % [cols.size(), rows.size()])
+	check("左侧竖排导航条严格 1 列 × 7 行且全部在 SIDE_PANEL 内", rects.size() == 7 and inside and cols.size() == 1 and rows.size() == 7, "cols=%d rows=%d" % [cols.size(), rows.size()])
 	var clear_top = true
 	var clear_console = true
 	for r in rects:
@@ -422,6 +435,9 @@ func _run():
 	scene.desk_action("v:science", c0)
 	check("v:science 直接打开全局科技树(tab=32，不再经选城页)", scene.tab == 32)
 	scene.tab = -1
+	scene.desk_action("v:focus", c0)
+	check("v:focus 直接打开 144 节点国家国策树(tab=34, drawer_wide)", scene.tab == 34 and scene.panel_style(34) == "drawer_wide", "tab=%d style=%s" % [scene.tab, scene.panel_style(scene.tab)])
+	scene.tab = -1
 	scene.desk_action("v:talents", c0)
 	check("v:talents 打开纯净人才列传(tab=7)", scene.tab == 7)
 	scene.tab = -1
@@ -436,6 +452,7 @@ func _run():
 	check("panel_style(8) == civ_city", scene.panel_style(8) == "civ_city", scene.panel_style(8))
 	check("panel_style(23) == drawer_narrow", scene.panel_style(23) == "drawer_narrow", scene.panel_style(23))
 	check("panel_style(32) == drawer_wide", scene.panel_style(32) == "drawer_wide", scene.panel_style(32))
+	check("panel_style(34) == drawer_wide", scene.panel_style(34) == "drawer_wide", scene.panel_style(34))
 	var narrow_ok = true
 	for t in [1, 11, 16, 19, 20, 21, 23, 25, 27, 31]:
 		if scene.panel_style(t) != "drawer_narrow": narrow_ok = false
@@ -443,9 +460,9 @@ func _run():
 	if scene.panel_style(0) != "drawer_narrow": narrow_ok = false
 	scene.sub = 0
 	var wide_ok = true
-	for t in [2, 7, 32, 33]:
+	for t in [2, 7, 32, 33, 34]:
 		if scene.panel_style(t) != "drawer_wide": wide_ok = false
-	check("全部窄抽屉 / 宽抽屉 tab 分类正确（窄 11 项 / 宽 4 项）", narrow_ok and wide_ok)
+	check("全部窄抽屉 / 宽抽屉 tab 分类正确（窄 11 项 / 宽 5 项，含国策 34）", narrow_ok and wide_ok)
 	check("顶栏 / 导航条 / 窄宽抽屉 / Civ 6 三面板几何契约互不冲突",
 		not scene.TOP_RECT.intersects(scene.RAIL_RECT) and not scene.TOP_RECT.intersects(scene.DRAWER_NARROW) and not scene.TOP_RECT.intersects(scene.DRAWER_WIDE) \
 		and not scene.RAIL_RECT.intersects(scene.DRAWER_NARROW) and not scene.RAIL_RECT.intersects(scene.DRAWER_WIDE) \
@@ -744,8 +761,8 @@ func _run():
 	var mk = hot_keys(scene)
 	var has4 = "market" in mk and "equipment_shop" in mk and "finance" in mk and "charter" in mk
 	check("己方市政厅四大入口全部可达（市政市场/装备交易/国家财政/组建拓城队）", has4, str(mk.filter(func(k): return k in ["market", "equipment_shop", "finance", "charter"])))
-	var bad_keys = mk.filter(func(k): return k in ["hall_0", "hall_1", "hall_2", "local_training", "hire_guard", "policies", "doctrine", "v:focus", "sub3"])
-	check("市政厅不再有民生政令 / 训练 / 雇佣入口与左侧三栏分类", bad_keys.is_empty(), str(bad_keys))
+	var bad_keys = mk.filter(func(k): return k in ["hall_0", "hall_1", "hall_2", "local_training", "hire_guard", "policies", "doctrine", "sub3"])
+	check("市政厅不再有民生政令 / 训练 / 雇佣入口与左侧三栏分类（v:focus 现为 144 节点国策树入口）", bad_keys.is_empty(), str(bad_keys))
 	# Wave 0/1：原 2×2 暖象牙大卡布局改为 Civ 6 左下分体条（CIV_BOTTOM）内 6 按钮同排，不重叠、不越界、不压左导航条。
 	var act_keys = ["market", "equipment_shop", "finance", "charter", "v:details", "v:cities"]
 	var act_rects = []
@@ -838,7 +855,7 @@ func _run():
 	scene.desk_action("v:visit:0", s.cities[0])
 	scene.queue_redraw(); await process_frame; await process_frame
 	mk = hot_keys(scene)
-	check("城市建设页保留 7 类建筑选址入口与拆建筑/方针入口，不再混入练兵", "job0" in mk and "job5" in mk and "job7" in mk and "v:details" in mk and "v:cities" in mk and not ("job10" in mk) and not ("job11" in mk) and not ("v:focus" in mk), str(mk.filter(func(k): return k.begins_with("job") or k in ["v:details", "v:cities", "delegate", "v:focus"])))
+	check("城市建设页保留 7 类建筑选址入口与拆建筑/方针入口，不再混入练兵", "job0" in mk and "job5" in mk and "job7" in mk and "v:details" in mk and "v:cities" in mk and not ("job10" in mk) and not ("job11" in mk), str(mk.filter(func(k): return k.begins_with("job") or k in ["v:details", "v:cities", "delegate", "v:focus"])))
 	scene.tab = 27; scene.queue_redraw(); await process_frame; await process_frame
 	mk = hot_keys(scene)
 	check("拆除建筑页可达（v:drop / v:back）", "v:back" in mk and mk.any(func(k): return str(k).begins_with("v:drop:")))
@@ -851,6 +868,49 @@ func _run():
 		scene.tab = t
 		scene.queue_redraw(); await process_frame; await process_frame
 	check("外交 / 手册 / 财政 / 遗迹 / 世界局势等界面重绘无报错", true)
+	# ===== 国策树界面（tab=34）：可点根节点 / 三翼 / 五种状态 / 互斥锁死 =====
+	s = fresh(scene, 0)
+	prep_draw(scene)
+	scene.tab = 34
+	scene.focus_scroll = Vector2.ZERO
+	scene.queue_redraw(); await process_frame; await process_frame
+	mk = hot_keys(scene)
+	check("国策树：蒙德三翼根节点均可点击开推", "focus_start:mond_l1" in mk and "focus_start:mond_c0" in mk and "focus_start:mond_r1" in mk, str(mk.filter(func(k): return str(k).begins_with("focus_start"))))
+	check("国策树：每国 6 层 × 7 列共 18 项专属国策，另含 144 项八国总量", scene.focus_tree.tree_for(0).size() == 18 and scene.focus_tree.TREES.size() == 8)
+	scene.macro_action("focus_start:mond_c0", s.cities[0])
+	check("国策树：点击根节点开始推进（active 状态）", scene.focus_tree.current(0) == "mond_c0" and scene.focus_tree.state(0, "mond_c0") == "active")
+	scene.focus_tree.advance(61.0)
+	scene.macro_action("focus_start:mond_c1", s.cities[0])
+	scene.focus_tree.advance(91.0)
+	scene.macro_action("focus_start:mond_a1", s.cities[0])
+	scene.focus_tree.advance(91.0)
+	scene.queue_redraw(); await process_frame; await process_frame
+	check("国策树：完成一选后互斥道路永久锁死（b1/d1=exclusive）", scene.focus_tree.has(0, "mond_a1") and scene.focus_tree.state(0, "mond_b1") == "exclusive" and scene.focus_tree.state(0, "mond_d1") == "exclusive", scene.focus_tree.state(0, "mond_b1"))
+	check("国策树：互斥锁死节点不可点击", not ("focus_start:mond_b1" in hot_keys(scene)) and not ("focus_start:mond_d1" in hot_keys(scene)))
+	check("国策树：5 种可视状态名称覆盖 done/active/exclusive/locked/available", scene.focus_tree.state(0, "mond_c0") == "done" and scene.focus_tree.state(0, "mond_r2") == "locked" and scene.focus_tree.state(0, "mond_l1") == "available")
+	# ===== 科技树横向卷轴 / 国策树纵向卷轴交互 =====
+	scene.tab = 32; scene.s.dialogs = []; scene.tech_scroll_x = 0.0
+	scene.queue_redraw(); await process_frame; await process_frame
+	check("科技树横向卷轴：存在可滚动范围 content>view 且初始为 0", scene.tech_scroll_max() > 0.0 and scene.tech_content_width() > scene.TECH_VIEW.size.x and is_zero_approx(scene.tech_scroll_x), "max=%.1f" % scene.tech_scroll_max())
+	mouse_btn(scene, MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(600, 300)); mouse_btn(scene, MOUSE_BUTTON_WHEEL_DOWN, false, Vector2(600, 300))
+	check("科技树横向卷轴：滚轮向下右移（tech_scroll_x > 0）", scene.tech_scroll_x > 0.0, "x=%.1f" % scene.tech_scroll_x)
+	scene.tech_scroll_x = 0.0
+	mouse_btn(scene, MOUSE_BUTTON_LEFT, true, Vector2(280, 300)); mouse_move(scene, Vector2(180, 300), Vector2(-100, 0))
+	check("科技树横向卷轴：左键空白拖拽平移（tech_drag=true）", scene.tech_drag and scene.tech_scroll_x > 0.0, "x=%.1f" % scene.tech_scroll_x)
+	mouse_btn(scene, MOUSE_BUTTON_LEFT, false, Vector2(180, 300))
+	check("科技树横向卷轴：松开鼠标结束拖拽", not scene.tech_drag)
+	scene.macro_action("tech_era:4", s.cities[0])
+	check("科技树 5 大时代横标：点击「终焉」跳到末列且钳制在 max", is_equal_approx(scene.tech_scroll_x, scene.tech_scroll_max()) and scene.tech_scroll_max() > 0.0, "x=%.1f" % scene.tech_scroll_x)
+	scene.tab = 34; scene.focus_scroll = Vector2.ZERO; scene.s.dialogs = []
+	scene.queue_redraw(); await process_frame; await process_frame
+	check("国策树纵向卷轴：存在可滚动范围（focus_scroll_max.y > 0）", scene.focus_scroll_max().y > 0.0, str(scene.focus_scroll_max()))
+	mouse_btn(scene, MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(600, 450)); mouse_btn(scene, MOUSE_BUTTON_WHEEL_DOWN, false, Vector2(600, 450))
+	check("国策树纵向卷轴：滚轮平移（focus_scroll.y > 0）", scene.focus_scroll.y > 0.0, str(scene.focus_scroll))
+	scene.focus_scroll = Vector2.ZERO
+	mouse_btn(scene, MOUSE_BUTTON_LEFT, true, Vector2(1210, 218)); mouse_move(scene, Vector2(1210, 166), Vector2(0, -52))
+	check("国策树纵向卷轴：左键空白拖拽平移（focus_drag=true）", scene.focus_drag and scene.focus_scroll.y > 0.0, str(scene.focus_scroll))
+	mouse_btn(scene, MOUSE_BUTTON_LEFT, false, Vector2(1210, 166))
+	check("国策树纵向卷轴：松开鼠标结束拖拽", not scene.focus_drag)
 	# 新存档往返
 	prep_draw(scene)
 	s = fresh(scene, 0)

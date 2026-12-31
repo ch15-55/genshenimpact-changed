@@ -254,12 +254,17 @@ func provisions():
   a.demand+=(g.troops(f).size()*3.0+g.trade.extras(f))/g.DAY
   a.cover=a.r[1]/maxf(.01,a.demand)
 func refine(c,a):
- # 晶核工坊（ind_3）替代旧 tech[1]>=3：在岗冶矿厂每 5 天产出 1 枚元素结晶。
+ # 晶核工坊（ind_3）：在岗冶矿厂每 5 天产出 1 枚元素结晶。
+ # 科技：机关枢纽工坊（ind_5）效率 ×1.5；结晶精炼流水线（ind_6）周期 −25%；荒芒能量核（u_fon_3）周期减半。
  if c.f!=s.who or not g.tech_tree.crystal_unlocked(c.f) or c.live[2]<=0:return
- a.ore_progress+=mini(c.live[2],c.build[2])
- while a.ore_progress>=5*g.DAY:
-  a.ore_progress-=5*g.DAY
+ var cycle=5.0*g.DAY*g.tech_tree.crystal_cycle_mult(c.f)
+ var rate=(1.5 if g.tech_tree.has(c.f,"ind_5") else 1.0)
+ a.ore_progress+=mini(c.live[2],c.build[2])*rate
+ while a.ore_progress>=cycle:
+  a.ore_progress-=cycle
   s.crystals+=1
+  # 尤里卡：累计产出 5 枚元素结晶 → 结晶精炼流水线（ind_6，条件码 crystal_5）。
+  g.tech_tree.trigger_eureka(s.who,"crystal_5")
 func vision(u):
  if u.f>=8 or u.vision or u.kind not in ["army","envoy","cart","scholar","settler","officer"]:return
  if g.crises.no_awaken(u.f):return
@@ -361,6 +366,8 @@ func colonize(u):
  s.n[f].founded+=1
  for j in 4:s.n[f].r[j]+=u.payload[j]
  s.cities.append(c)
+ # 尤里卡统计：建立新城（u_trav_1 trav_city_1）。
+ s.n[f].stat_founded=int(s.n[f].get("stat_founded",0))+1
  g.CAPS.append(title)
  c.people=u.people
  prepare(c)

@@ -28,6 +28,52 @@ var _vg_sun1=PackedVector2Array()
 var _vg_sun2=PackedVector2Array()
 var _vg_sun3=PackedVector2Array()
 
+# ---- v1.1 活态世界私有状态：昼夜相位 / 灯火 / 领土缓存 / 尘土与残影 ----
+const DN_NIGHT=[Vector2(0.0,0.0),Vector2(0.80,0.0),Vector2(0.82,0.20),Vector2(0.89,1.0),Vector2(0.96,1.0),Vector2(1.0,0.0)]
+const DN_SUNSET=[Vector2(0.0,0.0),Vector2(0.20,0.0),Vector2(0.60,0.0),Vector2(0.66,0.34),Vector2(0.74,0.72),Vector2(0.82,1.0),Vector2(0.87,0.45),Vector2(0.92,0.0),Vector2(1.0,0.0)]
+const DN_MORNING=[Vector2(0.0,0.85),Vector2(0.05,0.68),Vector2(0.12,0.30),Vector2(0.20,0.0),Vector2(1.0,0.0)]
+# 新 HD 主城贴图（256 格按 204k 绘制，锚点 -(102,191.76)k）下的窗格 / 尖塔相对偏移（×k）。
+const PALACE_WINDOWS=[
+ [Vector2(0.0,-76.2),Vector2(-38.2,-91.4),Vector2(38.2,-91.4),Vector2(-33.5,-22.8),Vector2(33.5,-22.8),Vector2(0.0,-13.3)],
+ [Vector2(0.0,-126.4),Vector2(-36.7,-85.0),Vector2(0.0,-85.0),Vector2(36.7,-85.0),Vector2(-25.5,-45.1),Vector2(25.5,-45.1),Vector2(-86.1,-72.2),Vector2(86.1,-72.2)],
+ [Vector2(1.6,-128.0),Vector2(-30.3,-91.4),Vector2(1.6,-89.8),Vector2(33.5,-91.4),Vector2(-31.9,-61.1),Vector2(1.6,-61.1),Vector2(35.1,-61.1)],
+ [Vector2(0.0,-54.7),Vector2(0.0,-12.5),Vector2(-28.7,-27.6),Vector2(28.7,-27.6),Vector2(-12.8,-100.9),Vector2(12.8,-100.9),Vector2(-47.8,-43.5),Vector2(47.8,-43.5)],
+ [Vector2(0.0,-134.4),Vector2(0.0,-64.3),Vector2(0.0,-18.0),Vector2(-46.2,-56.3),Vector2(46.2,-56.3),Vector2(-60.6,-21.2),Vector2(60.6,-21.2)],
+ [Vector2(-1.6,-151.9),Vector2(-41.4,-16.4),Vector2(41.4,-16.4),Vector2(-22.3,-45.1),Vector2(0.0,-38.8),Vector2(22.3,-45.1)],
+ [Vector2(0.0,-64.3),Vector2(-33.5,-40.4),Vector2(33.5,-40.4),Vector2(0.0,-126.4),Vector2(-22.3,-10.1),Vector2(22.3,-10.1)],
+ [Vector2(0.0,-129.6),Vector2(0.0,-64.3),Vector2(-19.1,-64.3),Vector2(19.1,-64.3),Vector2(-52.6,-89.8),Vector2(52.6,-89.8),Vector2(0.0,-37.2)]]
+const PALACE_SPIRES=[
+ [Vector2(-35.1,-171.8),Vector2(0.0,-175.8),Vector2(35.1,-171.8)],
+ [Vector2(0.0,-171.0),Vector2(-25.5,-156.7),Vector2(25.5,-156.7)],
+ [Vector2(-25.5,-177.4),Vector2(25.5,-177.4)],
+ [Vector2(0.0,-185.4),Vector2(-41.4,-156.7),Vector2(39.8,-156.7)],
+ [Vector2(0.0,-180.6),Vector2(-55.8,-115.3),Vector2(55.8,-115.3)],
+ [Vector2(0.0,-172.6)],
+ [Vector2(0.0,-167.9),Vector2(-57.4,-108.9),Vector2(57.4,-108.9)],
+ [Vector2(0.0,-171.0),Vector2(-51.0,-182.2),Vector2(51.0,-182.2)]]
+const BARACK_WAVES=[[0.0,0.0,0.0],[0.0,-1.2,0.35],[0.0,0.85,-0.35]]
+const LABEL_OUTLINE=[Vector2(-1.6,0),Vector2(1.6,0),Vector2(0,-1.6),Vector2(0,1.6),Vector2(-1.3,-1.3),Vector2(1.3,-1.3),Vector2(-1.3,1.3),Vector2(1.3,1.3)]
+var _dn_phase=0.0
+var _dn_night=0.0
+var _dn_sunset=0.0
+var _dn_morning=0.0
+var _dn_shadow=1.0
+var _civ_shift=Vector2.ZERO
+var _civ_edge_cache={}
+var _chunk_rect_cache={}
+var _fx_dust_at=0.0
+var _fx_cav_at=0.0
+var _fx_dash_seen=-99.0
+# ---- 最优路径预览（draw_trail）缓存：按起点/终点所在量化格与路网版本重建 ----
+var _trail_ready=false
+var _trail_cell=Vector2i(-1,-1)
+var _trail_dest=Vector2.ZERO
+var _trail_dest_cell=Vector2i(-1,-1)
+var _trail_rev=-1
+var _trail_eta=0.0
+var _trail_end=Vector2.ZERO
+var _trail_runs=[]
+
 func actor_icon(i,row,p,k=1.0):
  var tex=hd_tex.get("sprites",null)
  var m=PX_SCALE if tex!=null else 1
@@ -40,64 +86,323 @@ func face_dir(u,fallback=1.0):
  var dx=0.0
  var atk_age=s.t-float(u.get("attack_at",-99.0))
  if atk_age>=0.0 and atk_age<0.45:
-  if u.uid==player.uid:dx=world(mouse).x-u.p.x
+  # 东西循环：目标 / 鼠标方向按最短环绕位移计算，跨接缝时不会反向。
+  if u.uid==player.uid:dx=wrap_dx(world(mouse).x,u.p.x)
   else:
    var tv=by_id.get(u.get("aim",-1))
-   if tv!=null:dx=tv.p.x-u.p.x
+   if tv!=null:dx=wrap_dx(tv.p.x,u.p.x)
  if absf(dx)<1.0:
-  var mdx=u.p.x-u.last_p.x
+  var mdx=wrap_dx(u.p.x,u.last_p.x)
   if absf(mdx)>0.18:dx=mdx
-  elif u.get("walk",false) and absf(u.dest.x-u.p.x)>2.0:dx=u.dest.x-u.p.x
+  elif u.get("walk",false) and absf(u.dest.x-u.p.x)>2.0:dx=wrap_dx(u.dest.x,u.p.x)
  if absf(dx)>0.18:
   var dir=1.0 if dx>0.0 else -1.0
   unit_facing[uid]=dir
   return dir
  return float(unit_facing.get(uid,fallback))
 
+# ============================ Wave 1：人物全状态程序化动画引擎 ============================
+func _sstep(v):
+ var t=clampf(v,0.0,1.0)
+ return t*t*(3.0-2.0*t)
+
+# 锐利元素色月牙：外缘亮、内缘透、尾端渐隐（返回 [顶点, 顶点色]）。
+func _slash_crescent(r_out,r_in,a0,a1,head,tail,n=16):
+ var pts=PackedVector2Array()
+ var cols=PackedColorArray()
+ for i in n+1:
+  var f=float(i)/float(n)
+  var ang=lerpf(a0,a1,f)
+  pts.append(Vector2(cos(ang),sin(ang))*r_out)
+  cols.append(tail.lerp(head,f*f))
+ for i in n+1:
+  var f=1.0-float(i)/float(n)
+  var ang=lerpf(a0,a1,f)
+  pts.append(Vector2(cos(ang),sin(ang))*r_in)
+  var c=tail.lerp(head,f*f)
+  cols.append(Color(c.r,c.g,c.b,c.a*0.22))
+ return [pts,cols]
+
+# 0.10s 元素色闪光斩痕：奇=上劈（竖向月牙），偶=横斩（水平月牙）。
+func _slash_flash(origin,k,facing,ec,par,prog):
+ var alpha=clampf((1.0-prog)*1.2,0.0,1.0)
+ if alpha<=0.01:return
+ var center=origin-Vector2(0,23.0*k)
+ draw_set_transform(center,0,Vector2(facing,1))
+ var head=Color(ec.r,ec.g,ec.b,0.96*alpha).lerp(Color(1.0,1.0,1.0,0.98*alpha),0.25)
+ var tail=Color(ec.r,ec.g,ec.b,0.0)
+ var core_head=Color(1.0,0.99,0.92,alpha)
+ var core_tail=Color(ec.r,ec.g,ec.b,0.06*alpha)
+ if par==1:
+  var R=30.0*k
+  var a0=lerpf(-2.35,-2.02,prog)
+  var a1=lerpf(-0.95,-0.42,clampf(prog*1.25,0.0,1.0))
+  var outer=_slash_crescent(R+2.5*k,R-8.5*k,a0,a1,head,tail)
+  draw_polygon(outer[0],outer[1])
+  var core=_slash_crescent(R,R-4.5*k,a0+0.10,a1-0.06,core_head,core_tail,14)
+  draw_polygon(core[0],core[1])
+  var tip=Vector2(cos(a1),sin(a1))*R
+  draw_colored_polygon(PackedVector2Array([tip+Vector2(-3.0*k,-1.0*k),tip+Vector2(9.0*k,0.0),tip+Vector2(-3.0*k,1.0*k),tip+Vector2(-0.5*k,0.0)]),Color(1,1,1,alpha))
+ else:
+  var R2=28.0*k
+  var b0=lerpf(-1.12,-0.92,prog)
+  var b1=lerpf(0.55,1.14,clampf(prog*1.25,0.0,1.0))
+  var outer2=_slash_crescent(R2+2.5*k,R2-8.5*k,b0,b1,head,tail)
+  draw_polygon(outer2[0],outer2[1])
+  var core2=_slash_crescent(R2,R2-4.5*k,b0+0.12,b1-0.06,core_head,core_tail,14)
+  draw_polygon(core2[0],core2[1])
+  var tip2=Vector2(cos(b1),sin(b1))*R2
+  draw_colored_polygon(PackedVector2Array([tip2+Vector2(-1.0*k,-3.6*k),tip2+Vector2(9.0*k,0.0),tip2+Vector2(-1.0*k,3.6*k),tip2+Vector2(0.0,0.0)]),Color(1,1,1,alpha))
+ draw_set_transform(Vector2.ZERO)
+
+# 施法脚下双层元素符文爆发光环（地面椭圆，画在角色背后）。
+func _cast_halo_back(p,k,ec,age):
+ var prog=clampf(age/0.42,0.0,1.0)
+ var fade=pow(1.0-prog,1.35)
+ if fade<=0.01:return
+ draw_set_transform(p,0,Vector2(1,0.42))
+ var grow=1.0-pow(1.0-prog,2.0)
+ var r1=(15.0+42.0*grow)*k
+ var r2=(7.0+25.0*grow)*k
+ draw_circle(Vector2.ZERO,r2,Color(ec.r,ec.g,ec.b,0.18*fade))
+ draw_arc(Vector2.ZERO,r1,0,TAU,40,Color(ec.r,ec.g,ec.b,0.88*fade),maxf(1.4,3.2*k*(0.4+0.6*fade)),true)
+ draw_arc(Vector2.ZERO,r2,0,TAU,32,Color(1.0,0.97,0.88,0.80*fade),maxf(1.2,2.0*k),true)
+ var n=8
+ for i in n:
+  var ang=time*1.8+float(i)*TAU/float(n)+prog*2.2
+  var q=Vector2(cos(ang),sin(ang))*r1
+  var s=(2.4+1.5*fade)*k
+  draw_colored_polygon(PackedVector2Array([q+Vector2(0,-s),q+Vector2(s,0),q+Vector2(0,s),q+Vector2(-s,0)]),Color(1.0,0.98,0.9,0.92*fade))
+ for i in 8:
+  var ang2=float(i)*TAU/8.0+0.39
+  var d0=r1+3.0*k
+  var d1=d0+(6.0+10.0*fade)*k
+  draw_line(Vector2(cos(ang2),sin(ang2))*d0,Vector2(cos(ang2),sin(ang2))*d1,Color(ec.r,ec.g,ec.b,0.55*fade),maxf(1.0,1.8*k))
+ draw_set_transform(Vector2.ZERO)
+
+# 施法身周符文环（画在角色身前，随躯干悬空）。
+func _cast_halo_front(center,k,ec,age):
+ var prog=clampf(age/0.42,0.0,1.0)
+ var fade=pow(1.0-prog,1.5)
+ if fade<=0.01:return
+ draw_set_transform(center,0,Vector2(1,0.92))
+ var rr=(20.0+8.0*sin(prog*PI))*k
+ draw_arc(Vector2.ZERO,rr,0,TAU,36,Color(ec.r,ec.g,ec.b,0.55*fade),maxf(1.2,2.0*k),true)
+ var rot=time*2.3
+ draw_arc(Vector2.ZERO,rr*1.18,rot,rot+1.5,14,Color(1.0,0.97,0.88,0.8*fade),maxf(1.2,2.4*k),true)
+ draw_arc(Vector2.ZERO,rr*1.18,rot+PI,rot+PI+1.5,14,Color(1.0,0.97,0.88,0.8*fade),maxf(1.2,2.4*k),true)
+ for i in 4:
+  var ang=time*2.6+float(i)*TAU/4.0
+  var q=Vector2(cos(ang),sin(ang))*rr*1.18
+  var s=3.0*k
+  draw_colored_polygon(PackedVector2Array([q+Vector2(0,-s),q+Vector2(s,0),q+Vector2(0,s),q+Vector2(-s,0)]),Color(1,1,1,0.9*fade))
+ draw_set_transform(Vector2.ZERO)
+
+# 冲刺闪避身侧 2 条白色风压流线（短促渐隐）。
+func _dash_wind(origin,k,facing,age):
+ var prog=clampf(age/0.28,0.0,1.0)
+ var a=clampf(1.0-prog*1.1,0.0,1.0)
+ if a<=0.01:return
+ for i in 2:
+  var fi=float(i)
+  var y=origin.y-(11.0+fi*12.0)*k
+  var x0=origin.x-facing*(8.0+fi*3.0)*k
+  var len_=(16.0+fi*5.0+10.0*prog)*k
+  var x1=x0-facing*len_
+  var dy=(-2.0+fi*4.0)*k
+  draw_line(Vector2(x0,y),Vector2(x1,y+dy),Color(1.0,1.0,1.0,0.78*a),maxf(1.4,(2.6-fi*0.7)*k),true)
+  draw_line(Vector2(x1,y+dy),Vector2(x1-facing*6.0*k,y+dy*1.6),Color(1.0,1.0,1.0,0.35*a),maxf(1.0,1.3*k),true)
+
+# Q 持续态（雷电将军雷刃 / 玛薇卡爆发等）：轻盈浮空的元素能量拖尾。
+func _q_trail(origin,k,facing,ec,uid,inten):
+ var it=clampf(inten,0.2,1.0)
+ for i in 5:
+  var fi=float(i)
+  var ph=fposmod(time*2.6+fi/5.0+float(uid)*0.17,1.0)
+  var pos=origin+Vector2(-facing*(6.0+ph*30.0)*k,(-5.0-ph*15.0+sin(time*5.0+fi)*2.0)*k)
+  var s=(4.6*(1.0-ph)*it+1.2)*k
+  var c=Color(ec.r,ec.g,ec.b,0.56*(1.0-ph)*it).lerp(Color(1.0,0.96,0.82,0.58*(1.0-ph)*it),0.35)
+  draw_colored_polygon(PackedVector2Array([pos+Vector2(0,-s),pos+Vector2(s*0.8,0),pos+Vector2(0,s),pos+Vector2(-s*0.8,0)]),c)
+ draw_arc(origin-Vector2(0,22.0*k),20.0*k+sin(time*4.0+float(uid))*1.5*k,0.2*PI,0.8*PI,12,Color(ec.r,ec.g,ec.b,0.42*it),maxf(1.2,2.0*k),true)
+
+# 主角按住 Shift 疾跑：脚底扬起细小像素尘土（3 粒循环相位，向后上方飘散并淡出）。
+func _sprint_dust(origin,k,facing,uid):
+ for i in 3:
+  var fi=float(i)
+  var ph=fposmod(time*5.2+fi/3.0+float(uid)*0.37,1.0)
+  var px=origin.x-facing*(5.0+ph*17.0)*k+sin(ph*7.0+fi*2.1)*1.6*k
+  var py=origin.y-(1.0+ph*5.5)*k
+  var sz=maxf(1.6,(3.4-1.8*ph)*k)
+  draw_rect(Rect2(roundf(px-sz*.5),roundf(py-sz*.5),roundf(sz),roundf(sz)),Color(0.90,0.86,0.77,0.62*(1.0-ph)))
+
+# 兼容 HEROES_TEX / TROOPS_TEX / ENEMIES_TEX 的原签名：按状态合成平滑变换与视觉反馈。
 func draw_unit_sheet(tex,src_rect,p,draw_size,u=null,tint=Color.WHITE,floating=false):
  var facing=face_dir(u,1.0)
  var uid=int(u.uid) if u!=null else 0
- var walking=(u!=null and bool(u.get("walk",false)) and not paused)
+ var k=draw_size/48.0
+ var anim=not paused
+ var ph=float(uid)*1.37
  var bob=0.0
  var rot=0.0
- var sx=facing
+ var sx=1.0
  var sy=1.0
  var off=Vector2.ZERO
- if floating:
-  bob=4.5+sin(time*3.2+uid*.7)*3.2
- elif walking:
-  bob=absf(sin(time*10.5+uid))*3.8
-  rot=sin(time*10.5+uid)*0.065*facing
- elif u!=null and not paused:
-  var br=sin(time*3.0+uid*1.13)
-  sy=1.0+0.024*br
-  sx=facing*(1.0-0.012*br)
+ var atk_age=-99.0
+ var cast_age=-99.0
+ var dash_age=-99.0
+ var hurt_age=-99.0
+ var q_on=false
+ var ec=Color("fff1cf")
  if u!=null:
-  var atk_age=s.t-float(u.get("attack_at",-99.0))
-  if atk_age>=0.0 and atk_age<0.22:
-   var pulse=sin((atk_age/0.22)*PI)
-   off.x+=facing*pulse*7.5*(draw_size/48.0)
-   rot+=facing*pulse*0.13
-   sx*=(1.0+0.07*pulse)
-   sy*=(1.0-0.04*pulse)
- draw_set_transform((p+off-Vector2(0,bob)).round(),rot,Vector2(sx,sy))
- draw_texture_rect_region(tex,Rect2(-draw_size*.5,-draw_size,draw_size,draw_size),src_rect,tint)
+  atk_age=s.t-float(u.get("attack_at",-99.0))
+  cast_age=s.t-float(u.get("cast_at",-99.0))
+  dash_age=s.t-float(u.get("dash_at",-99.0))
+  hurt_age=s.t-float(u.get("hurt_at",-99.0))
+  ec=colour(clampi(int(u.get("f",0)),0,FLAG.size()-1))
+  q_on=float(u.get("active",0.0))>s.t and (u.kind=="hero" or u.kind=="ruler")
+ var walking=(u!=null and bool(u.get("walk",false)) and not paused)
+ var sprint=(walking and u.uid==player.uid and Input.is_key_pressed(KEY_SHIFT))
+ var in_dash=(u!=null and dash_age>=0.0 and dash_age<0.28)
+ var in_cast=(u!=null and cast_age>=0.0 and cast_age<0.42)
+ var in_atk=(u!=null and atk_age>=0.0 and atk_age<0.34)
+ # 1) 待机：双频自然呼吸（胸廓起伏 + 极轻重心左右微晃），不同 uid 错开相位。
+ if anim:
+  var chest=sin(time*2.7+ph)*0.70+sin(time*1.13+ph*1.61+0.9)*0.30
+  var sway=sin(time*0.86+ph*0.63+1.7)
+  bob+=chest*0.55*k
+  rot+=sway*0.016*facing
+  sx=1.0-0.012*chest
+  sy=1.0+0.026*chest
+  off.x+=sway*0.9*k
+ if floating:
+  bob+=4.5+sin(time*3.2+float(uid)*0.7)*3.2
+  rot+=sin(time*1.7+float(uid)*0.9)*0.03*facing
+ # Q 持续态（雷电将军雷刃 / 玛薇卡爆发等）：保持轻盈浮空，能量拖尾在绘制后叠加。
+ if q_on and not in_dash and not in_cast and not in_atk and anim:
+  bob+=(3.4+sin(time*3.8+float(uid))*1.8)*k
+  rot+=sin(time*2.1+float(uid)*0.6)*0.035*facing
+ # 2) 行走 / 疾跑：落地压缩（sy=0.92, sx=1.07）→ 腾空伸展（bob=5.5px, sy=1.05, sx=0.96）的弹性两拍步态。
+ if walking and not floating and not in_dash and not in_cast and not in_atk and anim:
+  var cad=15.6 if sprint else 10.5
+  var wph=time*cad+float(uid)*1.7
+  var land=0.5+0.5*cos(2.0*wph)
+  var air=1.0-land
+  bob+=air*(6.4 if sprint else 5.5)*k
+  sy=1.0+0.05*air-0.08*land
+  sx=1.0-0.04*air+0.07*land
+  rot+=(facing*(0.14+sin(wph)*0.02)) if sprint else (facing*(0.04+sin(wph)*0.045))
+ # 3) 动作姿态：冲刺闪避 > 施法 > 三段式攻击（相对待机基准叠加，入场/退场零跳变）。
+ var slash_par=-1
+ var slash_prog=0.0
+ var cast_active=false
+ var cast_glow=0.0
+ var hurt_fade=0.0
+ if in_dash:
+  var de=clampf((0.28-dash_age)/0.05,0.0,1.0)
+  rot+=facing*0.30*de
+  sx=lerpf(sx,1.24,de)
+  sy=lerpf(sy,0.84,de)
+  bob*=0.4
+  off.x+=facing*3.0*k*de
+ elif in_cast:
+  # E / Q / R 技能施法姿态：跃起浮空 + 后仰蓄能 → 前倾释放 + 双层符文爆发光环 + 0.18s 高光轮廓。
+  cast_active=true
+  var cp=clampf(cast_age/0.42,0.0,1.0)
+  bob+=sin(cp*PI)*12.0*k
+  if cp<0.35:rot+=facing*(-0.13)*_sstep(cp/0.35)
+  elif cp<0.65:rot+=facing*lerpf(-0.13,0.16,_sstep((cp-0.35)/0.30))
+  else:rot+=facing*lerpf(0.16,0.0,_sstep((cp-0.65)/0.35))
+  sy+=0.05*sin(cp*PI)
+  sx-=0.03*sin(cp*PI)
+  if cast_age<0.18:cast_glow=1.0-cast_age/0.18
+ elif in_atk:
+  # 三段式攻击：0.00–0.07 蓄力后拉 → 0.07–0.16 迅猛挥斩 → 0.16–0.34 弹性回势。
+  var par=int(floor(float(u.get("attack_at",0.0))*10.0))%2
+  var a=atk_age
+  if a<0.07:
+   var e=_sstep(a/0.07)
+   off.x-=facing*5.0*k*e
+   rot-=facing*0.16*e
+   sx+=0.06*e
+   sy-=0.08*e
+  elif a<0.16:
+   var w=clampf((a-0.07)/0.09,0.0,1.0)
+   var l=1.0-pow(1.0-w,3.0)
+   off.x+=facing*lerpf(-5.0,13.0,l)*k
+   rot+=facing*lerpf(-0.16,0.24,l)
+   sx+=lerpf(0.06,0.15,l)
+   sy-=lerpf(0.08,0.09,l)
+   # 连招奇偶交替微弧：奇=上劈（先扬后劈），偶=横斩（重心略沉）。
+   if par==1:off.y-=sin(w*PI)*3.6*k
+   else:off.y+=sin(w*PI)*1.4*k
+  else:
+   var w2=clampf((a-0.16)/0.18,0.0,1.0)
+   var eb=cos(w2*PI*1.5)*pow(1.0-w2,2.0)
+   off.x+=facing*13.0*k*eb
+   rot+=facing*0.24*eb
+   sx+=0.15*eb
+   sy-=0.09*eb
+  if a>=0.07 and a<0.17:
+   slash_par=par
+   slash_prog=clampf((a-0.07)/0.10,0.0,1.0)
+ # 受击硬直与后仰：瞬间向后震退抖动 + 后仰 + 受击压缩 + 短暂高光闪白。
+ if u!=null and hurt_age>=0.0 and hurt_age<0.18 and anim:
+  var hf=1.0-clampf(hurt_age/0.18,0.0,1.0)
+  off.x-=facing*5.0*k*hf
+  rot-=facing*0.22*hf
+  sx*=1.0-0.12*hf
+  sy*=1.0+0.12*hf
+  hurt_fade=hf
+ var origin=(p+off-Vector2(0,bob)).round()
+ var dst=Rect2(-draw_size*.5,-draw_size,draw_size,draw_size)
+ # 施法脚下双层符文爆发光环（角色背后、贴地铺开）。
+ if cast_active:_cast_halo_back(p,k,ec,cast_age)
+ # 施法 0.18s 柔亮高光轮廓：放大叠层柔光剪影。
+ if cast_glow>0.01:
+  draw_set_transform(origin,rot,Vector2(facing*sx*1.11,sy*1.11))
+  draw_texture_rect_region(tex,dst,src_rect,Color(ec.r,ec.g,ec.b,0.24*cast_glow))
+  draw_set_transform(origin,rot,Vector2(facing*sx*1.055,sy*1.055))
+  draw_texture_rect_region(tex,dst,src_rect,Color(1.0,0.97,0.88,0.36*cast_glow))
+ draw_set_transform(origin,rot,Vector2(facing*sx,sy))
+ draw_texture_rect_region(tex,dst,src_rect,tint)
+ if hurt_fade>0.01:
+  draw_texture_rect_region(tex,dst,src_rect,Color(1.0,0.98,0.95,0.62*clampf(hurt_fade*1.25,0.0,1.0)))
  draw_set_transform(Vector2.ZERO)
+ # 身前叠加：冲刺风压流线 / 身周符文环 / 元素斩痕 / Q 能量拖尾 / 疾跑尘土。
+ if in_dash:_dash_wind(origin,k,facing,dash_age)
+ if cast_active:_cast_halo_front(origin-Vector2(0,24.0*k),k,ec,cast_age)
+ if slash_par>=0:_slash_flash(origin,k,facing,ec,slash_par,slash_prog)
+ if q_on:_q_trail(origin,k,facing,ec,uid,clampf(float(u.get("active",0.0))-s.t,0.0,0.5)/0.5)
+ if sprint and not in_dash:_sprint_dust(origin,k,facing,uid)
 
 func draw_hero_sprite(who,p,k,u=null,aura=false):
  var idx=clampi(who,0,7)
+ var ec=colour(idx)
  if aura:
-  var ec=colour(idx)
   draw_set_transform(p,0,Vector2(1,.42))
   draw_circle(Vector2.ZERO,k*15.5,Color(ec.r,ec.g,ec.b,0.14+0.05*sin(time*2.6)))
   draw_arc(Vector2.ZERO,k*15.0,0,TAU,32,Color(ec.r,ec.g,ec.b,0.48+0.16*sin(time*3.2)),1.5,true)
   draw_set_transform(Vector2.ZERO)
-  for mi in 3:
-   var ang=time*1.6+mi*TAU/3.0+idx
-   var mp=p+Vector2(cos(ang)*16.0*k,sin(ang)*6.2*k-7.0*k)
-   draw_circle(mp,2.0*clampf(k,.7,1.6),Color(ec.r,ec.g,ec.b,0.72))
+  # 3D 景深环绕光点：后半圈（sin(ang)<0）先画在角色背后，前半圈在角色绘制后叠加到身前。
+  _hero_motes(p,k,idx,ec,false)
  var src=Rect2((idx%4)*128,floori(idx/4.0)*128,128,128)
  draw_unit_sheet(hd_tex.get("heroes",HEROES_TEX),src,p,48.0*k,u)
+ if aura:_hero_motes(p,k,idx,ec,true)
+
+# 七神与主角周围的元素光点为 3D 景深环绕：按 sin(ang) 判定前后层级，并随景深缩放半径与亮度。
+func _hero_motes(p,k,idx,ec,front):
+ var n=6
+ for mi in n:
+  var ang=time*1.6+float(mi)*TAU/float(n)+float(idx)
+  var depth=sin(ang)
+  if (depth>=0.0)!=front:continue
+  var mp=p+Vector2(cos(ang)*17.5*k,depth*6.8*k-7.0*k)
+  var near=clampf((depth+1.0)*0.5,0.0,1.0)
+  var r=(1.6+1.5*near)*clampf(k,.7,1.7)
+  var a=0.40+0.52*near
+  draw_circle(mp,r*1.9,Color(ec.r,ec.g,ec.b,0.20*a))
+  draw_circle(mp,r,Color(ec.r,ec.g,ec.b,a))
+  if front:draw_circle(mp,r*0.45,Color(1.0,0.98,0.9,0.85*a))
 
 func draw_hero_bust(who,center,radius):
  var idx=clampi(who,0,7)
@@ -108,6 +413,9 @@ func draw_hero_bust(who,center,radius):
  draw_arc(center,radius-3.2,0,TAU,44,Color(ec.r,ec.g,ec.b,0.45),1.2,true)
  var sz=radius*2.04
  var src=Rect2((idx%4)*128,floori(idx/4.0)*128,128,128)
+ # 修长比例的 4 位女神（雷电将军 / 芙宁娜 / 玛薇卡 / 冰之女皇）：精准裁切上半身特写，让脸部与服饰填满圆形徽章。
+ if idx in [2,4,5,6]:
+  src=Rect2((idx%4)*128+18,floori(idx/4.0)*128+2,92,92)
  draw_texture_rect_region(hd_tex.get("heroes",HEROES_TEX),Rect2((center-Vector2(sz*.5,sz*.52)).round(),Vector2(sz,sz)),src)
 
 func draw_enemy_sprite(slot,p,draw_size,u=null,tint=Color.WHITE,floating=false):
@@ -141,9 +449,15 @@ func clockstr(t):
  var secs=maxi(0,ceili(t))
  return "%02d:%02d"%[secs/60,secs%60]
 
-func point(p):return (p-cam)*zoom+Vector2(640,334)+shake_vec
+# Civ 6 分体视图的视觉取景偏移：把城市从整屏中心移到「左导航条—右侧建造抽屉」之间的亮堂中央区域。
+func update_civ_shift():
+ _civ_shift=Vector2(-128.0,-6.0) if screen=="map" and tab>=0 and panel_style(tab)=="civ_city" else Vector2.ZERO
 
-func world(p):return ((p-Vector2(640,334)-shake_vec)/zoom+cam).clamp(Vector2(6,6),SIZE-Vector2(6,6))
+# 东西向圆柱世界投影：X 轴以相机为参考按 SIZE.x 首尾循环（wrap_dx），Y 轴线性。
+func point(p):return Vector2(wrap_dx(p.x, cam.x), p.y - cam.y) * zoom + Vector2(640.0, 334.0) + shake_vec + _civ_shift
+func world(p):
+ var w=(p - Vector2(640.0, 334.0) - shake_vec - _civ_shift) / zoom + cam
+ return Vector2(fposmod(w.x, SIZE.x), clampf(w.y, 6.0, SIZE.y - 6.0))
 
 func ring(p,r,c):
  draw_arc(p,r,0,TAU,40,c,2.0)
@@ -207,7 +521,7 @@ func smooth(u):
 # 启动时执行一次（兼容 headless）：高精缩放素材走 Mipmap，低分原生像素素材 3× NEAREST 锐利升精后再生成 Mipmap。
 func prepare_hd_textures():
  if not hd_tex.is_empty():return
- var hi={"heroes":HEROES_TEX,"troops":TROOPS_TEX,"enemies":ENEMIES_TEX,"palace":PALACE,"fauna":FAUNA,"wild":WILD_ATLAS}
+ var hi={"heroes":HEROES_TEX,"troops":TROOPS_TEX,"enemies":ENEMIES_TEX,"palace":PALACE,"capitals_hd":CAPITALS_HD_TEX,"buildings":BUILDINGS_TEX,"towns":TOWNS_TEX,"citizens":CITIZENS_TEX,"props_hd":PROPS_HD_TEX,"court_hd":COURT_HD_TEX,"tech_emblems":TECH_EMBLEMS_TEX,"fauna":FAUNA,"wild":WILD_ATLAS}
  for key in hi:
   var t=make_mip_tex(hi[key])
   if t!=null:hd_tex[key]=t
@@ -216,6 +530,34 @@ func prepare_hd_textures():
   var t2=make_sharp_pixel_tex(lo[key],PX_SCALE)
   if t2!=null:hd_tex[key]=t2
 
+func draw_prop_hd(slot,p,draw_size,flip=false,tint=Color.WHITE):
+ var idx=clampi(slot,0,7)
+ var tex=hd_tex.get("props_hd",PROPS_HD_TEX)
+ var src=Rect2((idx%4)*128,floori(idx/4.0)*128,128,128)
+ draw_set_transform(p.round(),0,Vector2(-1.0 if flip else 1.0,1.0))
+ draw_texture_rect_region(tex,Rect2(-draw_size*.5,-draw_size*.95,draw_size,draw_size),src,tint)
+ draw_set_transform(Vector2.ZERO)
+
+func draw_building_hd(slot,p,draw_size,tint=Color.WHITE):
+ var idx=clampi(slot,0,7)
+ var tex=hd_tex.get("buildings",BUILDINGS_TEX)
+ var src=Rect2((idx%4)*160,floori(idx/4.0)*160,160,160)
+ draw_texture_rect_region(tex,Rect2((p-Vector2(draw_size*.5,draw_size*.95)).round(),Vector2(draw_size,draw_size)),src,tint)
+
+func draw_town_hd(slot,p,draw_size,tint=Color.WHITE):
+ var idx=clampi(slot,0,7)
+ var tex=hd_tex.get("towns",TOWNS_TEX)
+ var src=Rect2((idx%4)*160,floori(idx/4.0)*160,160,160)
+ draw_texture_rect_region(tex,Rect2((p-Vector2(draw_size*.5,draw_size*.95)).round(),Vector2(draw_size,draw_size)),src,tint)
+
+func draw_citizen_hd(slot,p,draw_size,flip=false,tint=Color.WHITE,rot=0.0,sx=1.0,sy=1.0):
+ var idx=clampi(slot,0,7)
+ var tex=hd_tex.get("citizens",CITIZENS_TEX)
+ var src=Rect2((idx%4)*96,floori(idx/4.0)*96,96,96)
+ draw_set_transform(p.round(),rot,Vector2((-1.0 if flip else 1.0)*sx,sy))
+ draw_texture_rect_region(tex,Rect2(-draw_size*.5,-draw_size*.95,draw_size,draw_size),src,tint)
+ draw_set_transform(Vector2.ZERO)
+
 # 统一左上光源地面投影：外层淡扩散 + 内层实接触影，自动随 zoom 缩放；rx/ry/offset 均为 zoom=1 时的逻辑像素。
 func ground_shadow(p,rx,ry,alpha=0.34,offset=Vector2(4,2)):
  var a=clampf(alpha,0.0,1.0)
@@ -223,9 +565,10 @@ func ground_shadow(p,rx,ry,alpha=0.34,offset=Vector2(4,2)):
  var zk=clampf(zoom,.55,3.4)
  var orx=rx+3.4
  var ory=ry+1.7
- draw_set_transform(p+offset*.72*zk,0,Vector2(1.0,ory/orx))
+ var soff=offset*_dn_shadow
+ draw_set_transform(p+soff*.72*zk,0,Vector2(1.0,ory/orx))
  draw_circle(Vector2.ZERO,orx*zk,Color(0.032,0.088,0.112,a*0.30))
- draw_set_transform(p+offset*zk,0,Vector2(1.0,ry/rx))
+ draw_set_transform(p+soff*zk,0,Vector2(1.0,ry/rx))
  draw_circle(Vector2.ZERO,rx*zk,Color(0.026,0.074,0.098,a))
  draw_set_transform(Vector2.ZERO)
 
@@ -258,16 +601,42 @@ func map_draw():
  selected_ids.clear()
  for uid in group_ids:selected_ids[uid]=true
  overlay_buf.clear()
+ # 先同步昼夜相位与 Civ 6 取景偏移：投影 / 画面 / 悬停预览共用同一帧状态（不依赖调用顺序）。
+ update_civ_shift()
+ _daynight_update()
  var shm=shore.material as ShaderMaterial
- shore.position=point(Vector2.ZERO)
- shore.scale=SIZE*zoom/land.get_size()
+ # 东西向圆柱循环：中/左/右三份底图与迷雾克隆分别放在 base_x / base_x - span_x / base_x + span_x，
+ # 仅对与 [0..1280] 视口相交的副本设为 visible（极远缩小也严丝合缝无黑边）；列国全图（tab==6）全部隐藏。
+ var base_x=(0.0 - cam.x) * zoom + 640.0 + shake_vec.x + _civ_shift.x
+ var span_x=SIZE.x * zoom
+ var base_y=(0.0 - cam.y) * zoom + 334.0 + shake_vec.y + _civ_shift.y
+ var shore_scale=SIZE*zoom/land.get_size()
+ var fog_scale=SIZE*zoom/Vector2(sight.GRID)
+ var show_base=(tab!=6)
+ # 数组顺序 [左克隆, 本体, 右克隆] 对应偏移 -span_x / 0 / +span_x：本体恒在 base_x，左克隆在 base_x - span_x，右克隆在 base_x + span_x。
+ var shore_copies=[shore_l,shore,shore_r]
+ for i in 3:
+  var sp: Sprite2D=shore_copies[i]
+  var sx=base_x+float(i-1)*span_x
+  var svis=show_base and sx<1280.0 and sx+span_x>0.0
+  sp.visible=svis
+  if svis:
+   sp.position=Vector2(sx,base_y)
+   sp.scale=shore_scale
  if shm!=null:
   shm.set_shader_parameter("magnification",zoom)
   shm.set_shader_parameter("elapsed_time",time)
   shm.set_shader_parameter("detail_level",1.0 if cfg_quality>=1 else 0.0)
- # 战争迷雾已由 z_index=-1 的 fog_sprite 统一渲染（不再在地图里叠 40px 锯齿方块）；这里同步投影与着色器参数。
- fog_sprite.position=point(Vector2.ZERO)
- fog_sprite.scale=SIZE*zoom/Vector2(sight.GRID)
+ # 战争迷雾已由 z_index=-1 的 fog_sprite 统一渲染（不再在地图里叠 40px 锯齿方块）；这里同步三份投影与共享着色器参数。
+ var fog_copies=[fog_l,fog_sprite,fog_r]
+ for i in 3:
+  var fp: Sprite2D=fog_copies[i]
+  var fx=base_x+float(i-1)*span_x
+  var fvis=show_base and fx<1280.0 and fx+span_x>0.0
+  fp.visible=fvis
+  if fvis:
+   fp.position=Vector2(fx,base_y)
+   fp.scale=fog_scale
  var fgm=fog_sprite.material as ShaderMaterial
  if fgm!=null:
   fgm.set_shader_parameter("veil_tex",sight.texture())
@@ -277,6 +646,7 @@ func map_draw():
  ground_art()
  highways()
  draw_districts()
+ civ_territory_art()
  ground_lens()
  field_art()
  draw_trail()
@@ -286,6 +656,7 @@ func map_draw():
  for item in ysort_buf:draw_ysort_item(item)
  # —— 顶层覆盖（名称浮标 / 血条 / 元素附着 / 悬赏定位 / 战斗弹道与像素粒子）——
  draw_overlay()
+ civ_plot_preview()
  if s.t<bounty_pin_until and bounty_pin!=Vector2.ZERO and not paused:
   var bp=point(bounty_pin)
   var pu=0.5+0.5*sin(time*6.0)
@@ -294,26 +665,139 @@ func map_draw():
   tag("悬赏目标",bp-Vector2(0,46),GOLD,13,true)
  combat_art()
 
-# 寻路虚线（地面层）
+# 最优路径预览（地面层）：
+# - 陆地/普通地形：柔和鎏金虚线 + 星光点；公路高速段：更亮的暖金；跨海段：通透海蓝虚线；
+# - 跨东西海缝按接缝交点拆段绘制，绝不画横穿大陆的错位直线；终点柔和呼吸光圈 + 预计抵达时间 ETA 胶囊。
 func draw_trail():
- var a=point(player.p)
- if a.distance_to(point(player.dest))>24 and not observing:
-  var prev=a
-  var trail=player.get("nav",PackedVector2Array())
-  if player.get("nav_goal",Vector2.ZERO)!=player.dest:
-   var dest=roads.valid(player.dest)
-   if trail_target!=dest or trail_origin!=player.p:
-    trail_target=dest
-    trail_origin=player.p
-    trail_cache=roads.route(player.p,dest)
-   trail=trail_cache
-  for waypoint in trail:
-   var next=point(waypoint)
-   trail_segment(prev,next,PAPER)
-   prev=next
-  var end=point(roads.valid(player.dest))
-  trail_segment(prev,end,PAPER)
-  ring(end,8,GOLD)
+ if observing:return
+ var dest=roads.valid(player.dest,player.p)
+ if roads.wrap_dist(player.p,dest)<12.0:return
+ if last_hero!=Vector2.ZERO:return
+ if point(player.p).distance_to(point(dest))<=24.0:return
+ var c_now=roads.cell(player.p)
+ var c_dest=roads.cell(dest)
+ if not _trail_ready or _trail_cell!=c_now or _trail_dest_cell!=c_dest or roads.wrap_dist(_trail_dest,dest)>20.0 or _trail_rev!=roads.trade_rev:
+  _trail_rebuild(dest,c_now,c_dest)
+ if _trail_runs.is_empty():return
+ var pulse=0.84+0.16*sin(time*3.2)
+ for run in _trail_runs:
+  _trail_piece(point(run[0]),point(run[1]),int(run[2]),pulse)
+ var end=point(_trail_end)
+ if Rect2(-40.0,-40.0,1360.0,800.0).has_point(end):
+  var br=0.5+0.5*sin(time*3.4)
+  draw_circle(end,12.0+4.0*br,Color(1.0,0.86,0.55,0.08+0.08*(1.0-br)))
+  draw_arc(end,9.0+3.5*br,0.0,TAU,36,Color(1.0,0.88,0.58,0.50+0.38*(1.0-br)),2.0,true)
+  draw_arc(end,4.6,0.0,TAU,24,Color(0.48,0.80,0.95,0.88),1.6,true)
+  draw_circle(end,2.3,Color(1.0,0.95,0.82,0.96))
+  if _trail_eta>0.0:
+   var secs=maxi(1,roundi(_trail_eta))
+   var etxt=("预计 %ds"%secs) if secs<60 else ("预计 %d分%02d秒"%[secs/60,secs%60])
+   tag(etxt,Vector2(clampf(end.x,86.0,1194.0),clampf(end.y-36.0,88.0,694.0)),Color("ffe2a8"),12,false)
+
+func _trail_rebuild(dest,c_now,c_dest):
+ _trail_ready=true
+ _trail_cell=c_now
+ _trail_dest_cell=c_dest
+ _trail_dest=dest
+ _trail_rev=roads.trade_rev
+ _trail_end=dest
+ _trail_eta=0.0
+ _trail_runs=[]
+ var start=player.p
+ var wps=roads.route(start,dest,true)
+ trail_cache=wps
+ trail_target=dest
+ trail_origin=start
+ var t=roads.path_time(start,wps,dest)
+ if t>=INF:return
+ _trail_eta=t/(120.0 if player.f==0 else 98.0)
+ # 把路径展开为连续世界折线（跨缝处按最短环绕位移衔接），再按接缝交点与地形类型切段缓存
+ var poly=PackedVector2Array()
+ poly.append(start)
+ var prev=start
+ for p in wps:
+  prev=prev+roads.wrap_delta(p-prev)
+  poly.append(prev)
+ prev=prev+roads.wrap_delta(dest-prev)
+ poly.append(prev)
+ _trail_end=prev
+ var runs=[]
+ for i in range(1,poly.size()):
+  var a=poly[i-1]
+  var b=poly[i]
+  if a.distance_squared_to(b)<0.01:continue
+  var parts=[]
+  var k0=int(floor(a.x/SIZE.x))
+  var k1=int(floor(b.x/SIZE.x))
+  if k0!=k1 and absi(k1-k0)<=4 and absf(b.x-a.x)>0.001:
+   var cur=a
+   var ck=k0
+   while ck!=k1:
+    var nk=ck+(1 if k1>ck else -1)
+    var seam_x=float(nk)*SIZE.x
+    var tt=(seam_x-a.x)/(b.x-a.x)
+    var sy=a.y+(b.y-a.y)*tt
+    parts.append([cur,Vector2(seam_x,sy)])
+    cur=Vector2(seam_x,sy)
+    ck=nk
+   parts.append([cur,b])
+  else:parts.append([a,b])
+  for part in parts:
+   var pa:Vector2=part[0]
+   var pb:Vector2=part[1]
+   var seglen=pa.distance_to(pb)
+   if seglen<0.5:continue
+   var n=maxi(1,ceili(seglen/140.0))
+   var run_start=pa
+   var run_kind=-1
+   for ci in n:
+    var m=pa.lerp(pb,(float(ci)+0.5)/float(n))
+    var tt2=roads.at(roads.cell(Vector2(fposmod(m.x,SIZE.x),clampf(m.y,0.0,SIZE.y))))
+    var kind=0
+    if tt2==1:kind=2
+    elif tt2==5 or tt2==8:kind=1
+    if kind!=run_kind:
+     if run_kind>=0:runs.append([run_start,pa.lerp(pb,float(ci)/float(n)),run_kind])
+     run_start=pa.lerp(pb,float(ci)/float(n))
+     run_kind=kind
+   runs.append([run_start,pb,run_kind])
+ _trail_runs=runs
+
+# 单段预览绘制：按地形类型配色（0 陆地/1 公路/2 海面），在接缝边缘自然收束，附星光流动点。
+func _trail_piece(a:Vector2,b:Vector2,kind:int,pulse:float):
+ var len=a.distance_to(b)
+ if len<0.5:return
+ if not Rect2(-28.0,-28.0,1336.0,776.0).intersects(Rect2(a,b-a).abs().grow(8.0)):return
+ var base:Color
+ var glow:Color
+ var mote:Color
+ var speed=34.0
+ if kind==2:
+  base=Color(0.30,0.76,1.0,0.92*pulse)
+  glow=Color(0.04,0.20,0.40,0.38)
+  mote=Color(0.76,0.95,1.0,0.95)
+  speed=40.0
+ elif kind==1:
+  base=Color(1.0,0.80,0.36,0.98*pulse)
+  glow=Color(0.46,0.28,0.05,0.42)
+  mote=Color(1.0,0.94,0.72,1.0)
+  speed=52.0
+ else:
+  base=Color(0.96,0.88,0.68,0.86*pulse)
+  glow=Color(0.15,0.20,0.16,0.30)
+  mote=Color(1.0,0.96,0.84,0.86)
+  speed=34.0
+ draw_line(a,b,glow,4.0)
+ if len<3600.0:draw_dashed_line(a,b,base,2.4 if kind==1 else 2.0,7.0)
+ else:draw_line(a,b,base,2.2)
+ # 星光流动点（随 time 沿路径缓缓推进，公路段更亮更密）
+ var dir=(b-a)/len
+ var spacing=44.0 if kind==1 else 58.0
+ var pos=fposmod(time*speed+float(absi(hash(Vector2i(a.round())))%17),spacing)
+ while pos<len:
+  var q=a+dir*pos
+  draw_circle(q,1.55 if kind==1 else 1.15,mote)
+  pos+=spacing
 
 func _ysort_cmp(a,b):
  return float(a[0])<float(b[0])
@@ -364,9 +848,13 @@ func collect_ysort():
    overlay_buf.append(["mark",p.x+(40.0 if c.idx<7 else 16.0)*k,p.y-(118.0 if c.idx<7 else 30.0)*k,Color("8fd8ff"),maxi(3,int(4*k))])
   if zoom>.68 and (c.f==s.who or c.get("visited",false)):
    collect_citizens(c)
+  var civ_mode=tab>=0 and panel_style(tab)=="civ_city"
   var py=p.y-(178 if c.idx<7 else 53)*k-12
-  if c.idx<7 and p.y>122 and p.y<560 and py<78:py=p.y+24+12*k
-  if zoom>.14 or c.idx<7 or c.idx==FREE_CITY or mouse.distance_to(p)<18:
+  if c.idx<7 and py<78:
+   if zoom>=1.35:py=maxf(py,58.0)
+   elif p.y>122 and p.y<560:py=p.y+24+12*k
+  # Civ 6 城市视图去重：顶部 CIV_TOP 已完整展示当前聚焦城市，地图中央不再重复悬浮大名牌。
+  if (zoom>.14 or c.idx<7 or c.idx==FREE_CITY or mouse.distance_to(p)<18) and not (civ_mode and c.idx==clampi(city,0,s.cities.size()-1)):
    overlay_buf.append(["tag",("◆ " if c.idx<7 else "")+CAPS[c.idx]+"  "+str(c.pop)+"人"+((" · "+industry.title(c)) if zoom>=.85 and industry.title(c)!="" else (" · 市政府" if zoom>=1.04 else "")),Vector2(p.x,py),colour(c.f),15 if c.idx<7 else 14,c.idx<7])
    if c.hp<c.maxhp:overlay_buf.append(["bar",p.x-32,py+13,64,4,c.hp/c.maxhp,RED])
   if city_hit(c,mouse):mouse_tip=CAPS[c.idx]+" · "+NAMES[c.f]+("   点击查看" if observing else "   靠近按 F 进入市政府")
@@ -470,7 +958,7 @@ func collect_units():
    var d_abyss=bool(u.get("abyss",false))
    overlay_buf.append(["bar",p.x-31,p.y+4,62,5,u.hp/u.maxhp,RED])
    overlay_buf.append(["tag",("棕熊山洞 " if u.get("cave",false) else (("深渊传送门 " if u.get("opened",false) else "封闭的深渊门 ") if d_abyss else ("袭击型巢穴 " if u.get("raider",false) else "留守型巢穴 ")))+str(ceili(u.hp)),p-Vector2(0,(82 if d_abyss else 39)*z+12),RED,14,false])
-   if u.mark>=0:overlay_buf.append(["tag",ELE[u.mark],p-Vector2(0,48*z),colour(u.mark),14,false])
+   if u.mark>=0:overlay_buf.append(["elem",p-Vector2(0,48*z),u.mark,clampf(z,.85,1.30)])
    continue
   collect_unit_overlay(u,p,hero)
 
@@ -529,11 +1017,13 @@ func collect_unit_overlay(u,p,hero):
   if int(u.get("carry_gnosis",-1))>=0:et="愚人众 · 携带"+story.ELE_NAMES[u.carry_gnosis]+"神之心"
   overlay_buf.append(["tag",et,bp-Vector2(0,40.0*k),Color("d48cff"),13,false])
  if u.kind=="beast" and u.element>=0:overlay_buf.append(["mark",bp.x-15.0*k,bp.y-30.0*k,colour(u.element),4])
- if u.mark>=0:overlay_buf.append(["tag",ELE[u.mark],bp+Vector2(16.0*k,-34.0*k),colour(u.mark),13,false])
+ if u.mark>=0:overlay_buf.append(["elem",bp+Vector2(16.0*k,-34.0*k),u.mark,clampf(k,.85,1.30)])
  if u.blessing>s.t or u.haste>s.t or u.regen>s.t:overlay_buf.append(["mark",bp.x-15.0*k,bp.y-24.0*k,colour(5 if u.blessing>s.t else (0 if u.haste>s.t else 4)),6])
  if hero:
   overlay_buf.append(["mark",bp.x,bp.y-53.0*k+sin(time*3.0)*3.0,INK,9])
   overlay_buf.append(["mark",bp.x,bp.y-53.0*k+sin(time*3.0)*3.0,GOLD,6])
+  if progression.awe_active():
+   overlay_buf.append(["tag","神明威压",bp-Vector2(0,88.0*k+10.0),Color("ffd77a"),13,true])
  elif u.kind=="officer":
   if (u.f==s.who or not fog) and z>=1.3 and (u.p.distance_to(player.p)>32 or u.wounds>0):overlay_buf.append(["tag",(u.tag if u.wounds<=0 else "休养"),bp+Vector2(0,17),colour(u.f),13,false])
  elif u.kind=="boss":overlay_buf.append(["tag",GODS[u.job],bp-Vector2(0,(70 if u.job==4 else 62)*k),RED,14,true])
@@ -555,9 +1045,28 @@ func draw_overlay():
  for o in overlay_buf:
   match o[0]:
    "tag":tag(o[1],o[2],o[3],o[4],o[5])
+   "elem":elem_badge(o[1],o[2],o[3])
    "bar":bar(o[1],o[2],o[3],o[4],o[5],o[6])
    "mark":mark(o[1],o[2],o[3],o[4])
    "rect":box(o[1],o[2],o[3],o[4],o[5])
+
+# 元素附着徽标：元素色菱形 + 短字（替代生硬文字框，混战时不挡角色）
+func elem_badge(p,mark_id,sc=1.0):
+ var idx=clampi(int(mark_id),0,ELE.size()-1)
+ var c=colour(idx)
+ var pp=p.round()
+ var r=8.4*clampf(sc,.78,1.28)
+ var outer=PackedVector2Array([pp+Vector2(0,-r-1.8),pp+Vector2(r+1.8,0),pp+Vector2(0,r+1.8),pp+Vector2(-r-1.8,0),pp+Vector2(0,-r-1.8)])
+ draw_colored_polygon(PackedVector2Array([outer[0],outer[1],outer[2],outer[3]]),Color(0.035,0.09,0.125,0.94))
+ draw_polyline(outer,c,1.8,true)
+ var ri=r-2.6
+ var inner=PackedVector2Array([pp+Vector2(0,-ri),pp+Vector2(ri,0),pp+Vector2(0,ri),pp+Vector2(-ri,0)])
+ draw_colored_polygon(inner,Color(c.r,c.g,c.b,0.94))
+ draw_line(pp+Vector2(-ri*.42,-ri*.42),pp+Vector2(0,-ri+1.4),Color(1,1,1,0.48),1.0)
+ var fs=maxi(9,int(roundf(11.0*clampf(sc,.85,1.20))))
+ var ch=ELE[idx]
+ var tw=font.get_string_size(ch,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x
+ draw_string(font,Vector2(roundf(pp.x-tw*.5),roundf(pp.y+fs*.36)),ch,HORIZONTAL_ALIGNMENT_LEFT,-1,fs,Color("071a23"))
 
 # ============================ Y-Sort 实体绘制分发 ============================
 func draw_ysort_item(item):
@@ -586,12 +1095,82 @@ func draw_plot_entity(pl):
  var kind=int(pl[2])
  var b=pl[3]
  var k=float(pl[4])
- if kind==2:
-  ground_shadow(b,21.0,8.2,0.30,Vector2(4.6,2.0))
-  piece(2,b,k*1.16)
- else:
-  ground_shadow(b,20.0,8.0,0.30,Vector2(4.4,1.9))
-  tile(kind,b,k*.87)
+ ground_shadow(b,22.0,8.5,0.32,Vector2(4.6,2.0))
+ var bslot={0:0,1:1,2:2,3:3,4:4,5:5,7:6}.get(kind,-1)
+ if bslot>=0:draw_building_hd(bslot,b,64.0*k)
+ else:tile(kind,b,k*.87)
+ # v1.1 活态城建微动效（纯像素绘制，零额外贴图；仅精致画质）
+ if cfg_quality>=1:
+  if kind==0:_farm_fx(b,k)
+  elif kind==2:_mine_fx(b,k)
+  elif kind==5:_barracks_fx(b,k)
+
+# HD 烘焙建筑格为 160×160，以 64k 绘制：锚点左上角 = b + (-32,-60.8)k，瓦片坐标 → b + (0.4u-32, 0.4v-60.8)k。
+func _mine_fx(b,k):
+ # 炉口呼吸暖光 + 双烟囱持续飘出的 3 颗像素烟缕（灰白渐暖橙）
+ var pulse=0.5+0.5*sin(time*3.6+b.x*0.031)
+ draw_set_transform(b+Vector2(-3.4*k,-12.5*k),0,Vector2(1,0.58))
+ draw_circle(Vector2.ZERO,20.0*k,Color(1.0,0.55,0.22,0.09+0.05*pulse))
+ draw_circle(Vector2.ZERO,11.5*k,Color(1.0,0.80,0.42,0.12+0.06*pulse))
+ draw_set_transform(Vector2.ZERO)
+ for i in 3:
+  var ph=fposmod(time*0.33+float(i)/3.0+b.x*0.021+b.y*0.017,1.0)
+  var left_chimney=(i%2==0)
+  var cx=(-8.0 if left_chimney else 3.8)*k+sin(ph*5.2+i*1.7+time*0.8)*3.4*k*ph
+  var cy=-50.5*k-ph*22.0*k
+  var sz=lerpf(2.1,4.3,ph)*k
+  var col=Color(0.90,0.92,0.90).lerp(Color(0.98,0.70,0.44),clampf(1.0-ph*1.7,0.0,1.0)*0.62)
+  col.a=(1.0-ph)*0.62
+  var sxp=roundf(b.x+cx-sz*.5)
+  var syp=roundf(b.y+cy-sz*.5)
+  draw_rect(Rect2(sxp,syp,maxf(2.0,roundf(sz)),maxf(2.0,roundf(sz))),col)
+  if ph<0.55:
+   draw_rect(Rect2(sxp-sz*.35,syp+sz*.2,maxf(1.0,roundf(sz*.55)),maxf(1.0,roundf(sz*.5))),Color(col.r,col.g,col.b,col.a*0.6))
+
+func _farm_fx(b,k):
+ # 像素风车微影：绕风车轴缓缓旋转的四叶草白帆，半透明叠加在 HD 风车上
+ var hub=b+Vector2(-15.6*k,-41.8*k)
+ var ang=time*1.15+b.x*0.017
+ var bl=17.2*k
+ for i in 4:
+  var a=ang+float(i)*PI*.5
+  var dir=Vector2(cos(a),sin(a))
+  var tip=hub+dir*bl
+  draw_line(hub+Vector2(0.8*k,1.2*k),tip+Vector2(0.8*k,1.2*k),Color(0.08,0.15,0.18,0.18),maxf(1.0,2.8*k))
+  draw_line(hub,tip,Color(0.97,0.93,0.82,0.40),maxf(1.0,2.0*k))
+  var side=dir.orthogonal()
+  draw_line(hub+dir*bl*.36-side*2.4*k,hub+dir*bl*.70+side*2.4*k,Color(0.93,0.89,0.78,0.26),maxf(1.0,1.5*k))
+  draw_rect(Rect2(roundf(tip.x-1.1*k),roundf(tip.y-1.1*k),maxf(1.5,2.2*k),maxf(1.5,2.2*k)),Color(1.0,0.96,0.84,0.46))
+ draw_rect(Rect2(roundf(hub.x-1.7*k),roundf(hub.y-1.7*k),maxf(2.0,3.4*k),maxf(2.0,3.4*k)),Color("6b4c32"))
+ draw_rect(Rect2(roundf(hub.x-0.8*k),roundf(hub.y-0.8*k),maxf(1.0,1.6*k),maxf(1.0,1.6*k)),Color("d7b277"))
+ # 麦浪微光点：随轻风起伏明灭
+ for w in 3:
+  var wph=sin(time*1.7+float(w)*2.1+b.x*0.03)
+  var gx=b.x+(-23.0+float(w)*11.0)*k+sin(time*1.05+float(w)+b.y*0.02)*1.8*k
+  var gy=b.y+(-9.0-absf(wph)*3.2+float(w)*1.5)*k
+  draw_rect(Rect2(roundf(gx),roundf(gy),maxf(1.0,1.6*k),maxf(1.0,1.6*k)),Color(1.0,0.88,0.46,0.26+0.30*(0.5+0.5*wph)))
+
+func _barracks_fx(b,k):
+ # 兵营顶部 3 帧像素小旗：随风摆动并覆盖烘焙静态旗面
+ var fr=int(floor(fposmod(time*5.4+b.x*0.023,3.0)))
+ var waves=BARACK_WAVES[fr]
+ var px=b.x+0.2*k
+ var py=b.y-58.6*k
+ draw_rect(Rect2(roundf(px-1.0*k),roundf(py-1.5*k),maxf(1.5,2.0*k),12.8*k),Color("4a3a32"))
+ draw_rect(Rect2(roundf(px-1.0*k),roundf(py-2.4*k),maxf(2.0,2.8*k),maxf(2.0,2.8*k)),Color("ffd57c"))
+ var cloth=Color("d94b4c")
+ var cloth_lit=Color("ef6b5c")
+ var gold=Color("ffd07c")
+ for seg in 3:
+  var wv=float(waves[seg])
+  var sx=px+0.6*k+float(seg)*4.8*k
+  var sy=py+wv*k
+  var sh=10.4*k
+  draw_rect(Rect2(roundf(sx),roundf(sy),maxf(2.0,5.0*k),maxf(2.0,sh)),cloth_lit if seg==1 else cloth)
+  draw_rect(Rect2(roundf(sx),roundf(sy),maxf(2.0,5.0*k),maxf(1.0,1.4*k)),gold)
+  draw_rect(Rect2(roundf(sx),roundf(sy+sh-maxf(1.0,1.2*k)),maxf(2.0,5.0*k),maxf(1.0,1.2*k)),Color(0.55,0.16,0.14,0.62))
+ # 白色小徽记像素
+ draw_rect(Rect2(roundf(px+7.0*k),roundf(py+3.8*k+float(waves[1])*0.5*k),maxf(1.5,2.4*k),maxf(1.5,2.4*k)),Color(1.0,0.95,0.86,0.92))
 
 func draw_work_entity(wk):
  var w=wk[0]
@@ -620,31 +1199,59 @@ func draw_city_entity(ct):
  var k=float(ct[2])
  var cap=c.idx<7
  if cap:
-  ground_shadow(p-Vector2(0,3.0*k),62.0,21.0,0.33,Vector2(7.0,3.0))
+  ground_shadow(p-Vector2(0,3.0*k),66.0,22.0,0.34,Vector2(7.0,3.0))
   palace(c.idx,p,k)
+ elif c.idx==FREE_CITY:
+  ground_shadow(p-Vector2(0,2.0*k),36.0,13.0,0.32,Vector2(5.2,2.2))
+  palace(7,p,k*.56)
  else:
-  ground_shadow(p-Vector2(0,1.5*k),19.0,7.6,0.30,Vector2(4.0,1.8))
-  actor_icon(mini(c.f,7),0,p,k)
+  var reg=c.f if c.f<7 else clampi(regions.location(c.p),0,6)
+  ground_shadow(p-Vector2(0,1.5*k),26.0,10.0,0.32,Vector2(4.5,2.0))
+  draw_town_hd(reg,p,78.0*k)
  if c.build[4]>0:
-  var wp=p+Vector2(0,6.0*k)
+  var wp=p+Vector2(0,8.0*k)
   if cap:
-   ground_shadow(wp-Vector2(0,2.0*k),70.0,23.5,0.22,Vector2(6.5,2.8))
-   piece(0,wp,k*3.75)
+   ground_shadow(wp-Vector2(0,2.0*k),40.0,13.0,0.24,Vector2(5.0,2.2))
+   draw_building_hd(4,wp,94.0*k)
   else:
-   ground_shadow(wp-Vector2(0,1.0*k),21.0,8.2,0.22,Vector2(4.0,1.8))
-   piece(0,wp,k*1.53)
+   ground_shadow(wp-Vector2(0,1.0*k),24.0,9.0,0.24,Vector2(4.0,1.8))
+   draw_building_hd(4,wp,60.0*k)
 
 func draw_city_ruin_entity(ct):
  var p=ct[1]
  var k=float(ct[2])
- ground_shadow(p,20.0,8.0,0.26,Vector2(4.0,1.8))
- actor_icon(0,4,p,k)
+ ground_shadow(p,24.0,9.2,0.28,Vector2(4.4,1.9))
+ draw_prop_hd(0,p,72.0*k)
 
 func draw_citizen_entity(cz):
  var a=cz[0]
- var p=cz[1]+Vector2(a.id%9-4,(0 if a.mode==7 else absf(sin(s.t*8+a.id))*2)+(a.id%5-2))
- ground_shadow(p,5.6,2.3,0.24,Vector2(2.2,1.0))
- piece(3+a.id%6,p,zoom*.79)
+ var p=cz[1]+Vector2(a.id%9-4,a.id%5-2)
+ ground_shadow(p,6.2,2.6,0.25,Vector2(2.2,1.0))
+ var cslot=a.id%7
+ if a.mode==5:cslot=5
+ elif a.mode==3:cslot=[0,1,2][a.id%3]
+ var flip=((a.id+int(s.t*0.25))%2)==1 if a.mode!=7 else (a.id%2==1)
+ var bob=0.0
+ var rot=0.0
+ var sx=1.0
+ var sy=1.0
+ if paused:bob=0.0
+ elif a.mode==3:
+  # 劳作状态：节奏性弯腰 / 挥锤前倾（一拍 0.63s：抬身蓄力 → 前倾落下 → 回弹起身）。
+  var wp=fposmod(s.t*1.58+float(a.id)*0.37,1.0)
+  var strike=wp*wp*(3.0-2.0*wp) if wp<0.62 else 1.0-(wp-0.62)/0.38
+  rot=(-1.0 if flip else 1.0)*0.21*strike
+  bob=sin(wp*PI)*1.3
+  sy=1.0-0.065*strike
+  sx=1.0+0.05*strike
+ elif a.mode!=7:
+  # 行走状态：双拍步态 + 弹性落地微压缩（落脚瞬间压低拉宽再回弹）。
+  var bobs=absf(sin(s.t*8.5+float(a.id)))
+  var land=1.0-bobs
+  bob=bobs*2.4
+  sy=1.0-0.055*land*land
+  sx=1.0+0.045*land*land
+ draw_citizen_hd(cslot,p-Vector2(0,bob),28.0*zoom,flip,Color.WHITE,rot,sx,sy)
 
 func draw_spot_ruin(sp):
  var p=sp[1]
@@ -661,9 +1268,9 @@ func draw_spot_nail(sp):
  var p=sp[1]
  var k=float(sp[2])
  var bp=p+Vector2(0,sin(time*2.0)*4.0)
- ground_shadow(p,8.2,3.3,0.20,Vector2(1.8,0.9))
- ring(bp,13.0*k+sin(time*3.0)*3.0,RED if s.era==4 else Color("b65cf9"))
- actor_icon(2,4,bp,k)
+ ground_shadow(p,10.0,4.0,0.22,Vector2(2.0,1.0))
+ ring(bp,14.0*k+sin(time*3.0)*3.0,RED if s.era==4 else Color("77e5ff"))
+ draw_prop_hd(1,bp,70.0*k)
 
 func draw_ley_entity(ld):
  var lz=ld[0]
@@ -710,11 +1317,11 @@ func draw_den_entity(u,p):
   ground_shadow(p,19.0,7.6,0.30,Vector2(4.2,1.8))
   sprite91(3,p-Vector2(0,23.0*z),76.0*z)
  elif bool(u.get("abyss",false)):
-  ground_shadow(p,17.0,6.8,0.22,Vector2(3.6,1.6))
+  ground_shadow(p,19.0,7.5,0.26,Vector2(3.8,1.7))
   if bool(u.get("opened",false)):abyss_art(p,z)
   else:
-   sprite91(16,p-Vector2(0,33.0*z),80.0*z)
-   ring(p-Vector2(0,49.0*z),16.0*z,Color("9475d7"))
+   draw_prop_hd(7,p,78.0*z)
+   ring(p-Vector2(0,46.0*z),16.0*z,Color("9475d7"))
  else:
   ground_shadow(p,16.0,6.4,0.30,Vector2(3.8,1.6))
   tile(11,p,clampf(z*.74,.52,2.1))
@@ -749,6 +1356,21 @@ func draw_unit_entity(u):
   draw_set_transform(p,0,Vector2(1,0.42))
   ring(Vector2.ZERO,k*13.0,JADE if selected_ids.has(u.uid) else GOLD)
   draw_set_transform(Vector2.ZERO)
+ # 神明威压：被群敌近身包围时，脚下展开多层金色神性光环并震慑敌人。
+ if hero and progression.awe_active():
+  var acol=colour(s.who)
+  var abeat=0.5+0.5*sin(time*6.0)
+  draw_set_transform(p,0,Vector2(1,0.42))
+  for ai in 3:
+   var ar=k*(30.0+ai*15.0+abeat*4.0)
+   var aa=0.62-float(ai)*0.17
+   draw_arc(Vector2.ZERO,ar,0,TAU,44,Color(acol.r,acol.g,acol.b,aa),2.2-float(ai)*0.4,true)
+  draw_arc(Vector2.ZERO,k*24.0,0,TAU,36,Color(1.0,0.86,0.45,0.55+0.3*abeat),2.4,true)
+  draw_set_transform(Vector2.ZERO)
+  for ai in 6:
+   var ang=time*1.6+float(ai)*TAU/6.0
+   var rp=bp+Vector2(cos(ang)*k*36.0,sin(ang)*k*15.0-6.0+cos(time*3.0+ai)*k*3.0)
+   draw_circle(rp,2.4,Color(1.0,0.88,0.50,0.52+0.35*abeat))
  # 天命共鸣 · 全军总攻：主角与 260px 内友军脚下的金色共鸣光环
  if progression.burst_active() and (hero or (u.kind in ["army","officer"] and u.f<8 and friend(u.f,s.who))) and (u.uid==player.uid or u.p.distance_to(player.p)<=progression.burst_radius()):
   draw_set_transform(p,0,Vector2(1,0.42))
@@ -761,14 +1383,18 @@ func draw_unit_entity(u):
   return
  match bk:
   "settler":
-   if terrain(u.p)==1:actor_icon(6,4,bp,k*1.45)
-   else:piece(1,bp,k*1.7)
+   if terrain(u.p)==1:
+    _boat_wake(u,bp,k)
+    draw_prop_hd(4,bp,62.0*k,u.dest.x<u.p.x)
+   else:draw_prop_hd(5,bp,68.0*k,u.dest.x<u.p.x)
   "ruler":draw_hero_sprite(u.f,bp,k*1.42,u,true)
   "scholar":draw_enemy_sprite(10,bp,42.0*k,u)
   "spirit":
    draw_circle(bp-Vector2(0,16.0*k),14.0*k,Color("48d8ff28"))
    draw_enemy_sprite(11,bp,38.0*k,u,Color.WHITE,true)
-  "water":actor_icon(6,4,bp,k)
+  "water":
+   _boat_wake(u,bp,k)
+   draw_prop_hd(4,bp,52.0*k,u.dest.x<u.p.x)
   "hero":draw_hero_sprite(s.who,bp,k,u,true)
   "army":soldier(u.f,u.job,bp,k,u)
   "beast":
@@ -778,12 +1404,14 @@ func draw_unit_entity(u):
    else:
     draw_enemy_sprite(4+clampi(u.job,0,2),bp,44.0*k,u)
   "folk":
-   local_sprite(16+4*(u.uid%2)+(int(s.t*8+u.uid)%4 if u.walk else 1),bp,k*.91,u.dest.x<u.p.x)
+   draw_citizen_hd(7 if u.uid%2==0 else (u.uid%7),bp,36.0*k,u.dest.x<u.p.x)
   "officer":soldier(u.f,7,bp,k*1.12,u)
   "boss":draw_boss_sprite(u,bp,k)
   "shade":draw_enemy_sprite(7,bp,46.0*k,u)
   _:
-   actor_icon({"cart":4,"envoy":5}.get(u.kind,4),4,bp,k)
+   if u.kind=="cart":draw_prop_hd(2,bp,46.0*k,u.dest.x<u.p.x)
+   elif u.kind=="envoy":draw_prop_hd(6 if u.get("fatui",false) else 3,bp,42.0*k,u.dest.x<u.p.x)
+   else:actor_icon(4,4,bp,k)
  if u.shield>0:ring(bp-Vector2(0,18.0*k),21.0*k,GOLD)
  if u.ice>s.t:
   var mid=bp-Vector2(0,20.0*k)
@@ -798,6 +1426,28 @@ func draw_unit_entity(u):
   draw_circle(bp-Vector2(0,16.0*k),13.0*k,Color(1,1,1,0.32))
   ring(bp-Vector2(0,16.0*k),13.0*k,Color(1,1,1,0.55))
 
+# 船只在海上航行时的 3 节渐变白色像素尾迹（仅精致画质）。
+func _boat_wake(u,bp,k):
+ if cfg_quality<1 or not u.walk or terrain(u.p)!=1:return
+ var mv=u.p-u.last_p
+ var dir=Vector2.ZERO
+ if mv.length_squared()>0.0001:dir=mv.normalized()
+ elif u.dest.distance_squared_to(u.p)>0.01:dir=u.p.direction_to(u.dest)
+ else:dir=Vector2(face_dir(u,1.0),0.0)
+ var back=-dir
+ for i in 3:
+  var t=float(i+1)
+  var fade=1.0-float(i)*0.32
+  var c=bp+back*(8.0+7.2*t)*k+Vector2(0,2.4*k)
+  var w=(8.2-1.9*i)*k
+  var side=dir.orthogonal()
+  draw_rect(Rect2(roundf(c.x-w),roundf(c.y-1.2*k),maxf(2.0,roundf(w*2.0)),maxf(1.5,roundf(2.3*k))),Color(0.93,0.99,1.0,0.54*fade))
+  draw_rect(Rect2(roundf(c.x-w*1.18),roundf(c.y-3.6*k),maxf(1.5,roundf(2.0*k)),maxf(1.0,roundf(1.2*k))),Color(0.90,0.98,1.0,0.34*fade))
+  draw_rect(Rect2(roundf(c.x+w*1.05),roundf(c.y-4.2*k),maxf(1.5,roundf(2.0*k)),maxf(1.0,roundf(1.2*k))),Color(0.90,0.98,1.0,0.28*fade))
+  if i<2:
+   var v1=c-back*(2.2*k)+side*w*1.22+Vector2(0,-4.2*k)
+   draw_line(c-back*(2.2*k)-side*w*1.22+Vector2(0,-4.2*k),v1,Color(0.90,0.98,1.0,0.24*fade),maxf(1.0,1.2*k))
+
 func soldier_name(u):
  return "雇佣兵" if u.get("mercenary",false) else TROOP[u.job]
 
@@ -807,31 +1457,164 @@ func district_known(info):
 
 func draw_districts():
  var bounds=Rect2(cam-Vector2(680,375)/zoom,Vector2(1360,750)/zoom)
+ var half_w=680.0/zoom
+ # LOD：视口剔除后再按缩放分级跳过过密子网格；描边保留双层，向内高光仅高倍精致画质启用。
+ var show_grid=zoom>=.95
+ # 80 世界像素的稀疏主网格（原 40 像素子网格减半），低倍时再叠加单笔领土描边，确保各档缩放 draw_line 均下降 45%+。
+ var grid_step=80.0
+ var grid_world=grid_step
+ var grid_col=Color(0.14,0.25,0.22,0.082 if zoom>=1.55 else 0.056)
+ var edge_hi=cfg_quality>=1 and zoom>=2.25
+ var edge_low=zoom<.82
  for key in chunks:
-  if not bounds.intersects(Rect2(Vector2(key)*640,Vector2(640,640))):continue
+  var key_rect=_chunk_rect_cache.get(key)
+  if typeof(key_rect)!=TYPE_RECT2:
+   key_rect=Rect2(Vector2(key)*640,Vector2(640,640))
+   _chunk_rect_cache[key]=key_rect
+  # 跨东-西接缝裁剪：X 判定改用 wrap_in_x，Y 仍按视口范围；接缝两侧领土可同屏绘制。
+  if not wrap_in_x(key_rect,half_w) or key_rect.end.y<bounds.position.y or key_rect.position.y>bounds.end.y:continue
   for info in chunks[key]:
-   if not bounds.intersects(info[0]) or not district_known(info):continue
-   var col=colour(s.cities[info[1]].f)
-   var r=Rect2(point(info[0].position),info[0].size*zoom)
+   var ir=info[0]
+   if not wrap_in_x(ir,half_w) or ir.end.y<bounds.position.y or ir.position.y>bounds.end.y:continue
+   var ci=int(info[1])
+   var cc=s.cities[ci]
+   # 己城领土恒定已知；仅友邦/已访城市需要每帧查一次视野贴图。
+   if cc.f!=s.who and not (cc.get("visited",false) and sight.known(ir.get_center())):continue
+   var col=colour(cc.f)
+   var r=Rect2(point(ir.position),ir.size*zoom)
    draw_rect(r,Color(col,.105))
-   if zoom>.7:
-    draw_line(r.position,Vector2(r.end.x,r.position.y),Color("243f3922"),1)
-    for x in int(info[0].size.x/40):
-     var start=r.position+Vector2(40*zoom*x,0)
-     draw_line(start,start+Vector2(0,r.size.y),Color("243f3922"),1)
+   if show_grid:
+    draw_line(r.position,Vector2(r.end.x,r.position.y),grid_col,1.0)
+    var gx=r.position.x+grid_world*zoom
+    var gx_end=r.end.x-1.0
+    while gx<gx_end:
+     draw_line(Vector2(gx,r.position.y),Vector2(gx,r.end.y),grid_col,1.0)
+     gx+=grid_world*zoom
    for e in info[2]:
     var ea=point(e[0])
     var eb=point(e[1])
-    draw_line(ea,eb,Color("17303d94"),3.2)
-    draw_line(ea,eb,Color(col.r,col.g,col.b,0.88),1.6)
-    draw_line(ea,eb,Color(minf(col.r+.24,1.0),minf(col.g+.24,1.0),minf(col.b+.24,1.0),0.24),0.8)
+    if edge_low:
+     # 远景领土很细：合并为单笔深色描边，显著减少低倍缩放时的 draw_line 提交。
+     draw_line(ea,eb,Color(col.r*.60,col.g*.60,col.b*.60,0.86),2.1)
+    else:
+     draw_line(ea,eb,Color(0.09,0.19,0.24,0.58),3.3)
+     draw_line(ea,eb,Color(col.r,col.g,col.b,0.88),1.7)
+     if edge_hi:
+      draw_line(ea,eb,Color(minf(col.r+.24,1.0),minf(col.g+.24,1.0),minf(col.b+.24,1.0),0.24),0.8)
  for c in s.cities:
-  if not c.get("visited",false) or c.f>=9 or zoom<.54 or not bounds.grow(220).has_point(c.p):continue
+  if not c.get("visited",false) or c.f>=9 or zoom<.54 or absf(wrap_dx(c.p.x,cam.x))>half_w+220.0 or c.p.y<bounds.position.y-220.0 or c.p.y>bounds.end.y+220.0:continue
   for j in c.plots.size():
    if occupant(c,j)<0 or not sight.known(plot(c,j)):continue
    var a=c.p
    draw_line(point(a),point(plot(c,j)),Color("866b43ab"),8*zoom)
    draw_line(point(a),point(plot(c,j)),Color("e6bd7fef"),6*zoom)
+
+# ============================ v1.1 Civ 6 领土柔边高亮 + 悬停地块加成预览 ============================
+# 当前聚焦城市的领土柔边：淡金领土底色 + 外发光 + 金色虚线 + 四向菱形标（缓存轮廓，切换城市立即重建，0.6s 节流）。
+func civ_territory_art():
+ if tab<0 or panel_style(tab)!="civ_city":return
+ if not s.has("cities") or s.cities.is_empty():return
+ var c=s.cities[clampi(city,0,s.cities.size()-1)]
+ if c.f>=9:return
+ var pts=_civ_territory_points(c)
+ if pts.size()<6:return
+ var sp=PackedVector2Array()
+ sp.resize(pts.size())
+ for i in pts.size():
+  sp[i]=point(pts[i])
+ var pulse=0.5+0.5*sin(time*2.2)
+ var gcol=GOLD
+ draw_colored_polygon(sp,Color(gcol.r,gcol.g,gcol.b,0.040+0.014*pulse))
+ var loop=PackedVector2Array(sp)
+ loop.append(sp[0])
+ draw_polyline(loop,Color(gcol.r,gcol.g,gcol.b,0.065+0.020*pulse),10.0,true)
+ draw_polyline(loop,Color(gcol.r,gcol.g,gcol.b,0.13+0.035*pulse),4.6,true)
+ var dash_col=Color(gcol.r,gcol.g,gcol.b,0.88)
+ for i in sp.size():
+  var a=sp[i]
+  var b=sp[(i+1)%sp.size()]
+  if Rect2(-40,-40,1360,800).intersects(Rect2(a,b-a).abs().grow(12)):
+   draw_dashed_line(a,b,dash_col,2.0,7.0,true)
+ var step=maxi(1,sp.size()/8)
+ for i in range(0,sp.size(),step):
+  var q=sp[i]
+  var r=4.4+1.0*pulse
+  var dm=PackedVector2Array([q+Vector2(0,-r),q+Vector2(r,0),q+Vector2(0,r),q+Vector2(-r,0),q+Vector2(0,-r)])
+  draw_colored_polygon(PackedVector2Array([dm[0],dm[1],dm[2],dm[3]]),Color(0.06,0.11,0.14,0.94))
+  draw_polyline(dm,Color(1.0,0.88,0.56,0.96),1.5,true)
+
+func _civ_claimed(c,p):
+ var rr=radius(c)
+ if c.p.distance_squared_to(p)>rr*rr:return false
+ var d=c.p.distance_squared_to(p)
+ for o in s.cities:
+  if o.idx==c.idx or o.f>=9:continue
+  var od=o.p.distance_squared_to(p)
+  var orr=radius(o)
+  if od<d-0.01 and od<=orr*orr:return false
+ return true
+
+func _civ_territory_points(c):
+ if int(_civ_edge_cache.get("idx",-1))==c.idx and time-float(_civ_edge_cache.get("at",-99.0))<0.6:
+  return _civ_edge_cache.get("pts",PackedVector2Array())
+ var pts=PackedVector2Array()
+ var rmax=radius(c)
+ var n=48
+ for i in n:
+  var ang=float(i)*TAU/float(n)
+  var dir=Vector2(cos(ang),sin(ang))
+  if not _civ_claimed(c,c.p+dir*10.0):continue
+  var lo=10.0
+  var hi=rmax
+  for k in 6:
+   var mid=(lo+hi)*.5
+   if _civ_claimed(c,c.p+dir*mid):lo=mid
+   else:hi=mid
+  pts.append(c.p+dir*maxf(lo,18.0))
+ _civ_edge_cache={"idx":c.idx,"at":time,"pts":pts}
+ return pts
+
+# Civ 6 悬停建造行 → 实景高亮当前己城可建地块：绿金呼吸框 +30% / 青色普通 / 淡红减产或不可建。
+func civ_plot_preview():
+ if tab<0 or panel_style(tab)!="civ_city" or hover_build_kind<0 or hover_build_kind==4:return
+ if not s.has("cities") or s.cities.is_empty():return
+ var c=s.cities[clampi(city,0,s.cities.size()-1)]
+ if c.f!=s.who:return
+ var kk=int(hover_build_kind)
+ if kk not in KINDS:return
+ var raw=kk in towns.RAW
+ var side=20.0*zoom
+ for j in c.plots.size():
+  if c.plots[j]!=-1:continue
+  var wp=plot(c,j)
+  var sp=point(wp)
+  if sp.x<-44.0 or sp.x>1324.0 or sp.y<-44.0 or sp.y>764.0:continue
+  var r=Rect2(roundf(sp.x-side),roundf(sp.y-side),roundf(side*2.0),roundf(side*2.0))
+  var err=site_error(c,wp)
+  var fac=towns.factor(kk,c.land[j]) if raw else 1.0
+  if err=="":
+   if raw and fac>=1.25:
+    # 绿金呼吸框：高加成最佳地块
+    var br=0.5+0.5*sin(time*4.4+float(j)*0.62)
+    draw_rect(Rect2(r.position-Vector2(3.6,3.6),r.size+Vector2(7.2,7.2)),Color(1.0,0.84,0.38,0.13+0.14*br),false,4.0)
+    draw_rect(r,Color(0.42,0.96,0.56,0.11+0.07*br))
+    draw_rect(r.grow(1.8),Color(1.0,0.86,0.42,0.62+0.32*br),false,1.8)
+    draw_rect(r,Color(0.50,1.0,0.62,0.68+0.30*br),false,2.2)
+    var top=Vector2(r.position.x+r.size.x*.5,r.position.y-13.0)
+    if top.y<112.0:top.y=r.end.y+13.0
+    tag("+30%",top,Color("ffe08a"),13,true)
+   elif raw and fac<0.99:
+    # 淡红轻框：恶土减产 -50%
+    draw_rect(r,Color(1.0,0.42,0.40,0.065))
+    draw_rect(r,Color(1.0,0.55,0.50,0.54),false,1.4)
+   else:
+    # 青色轻框：普通可建地块（住宅 / 兵营 / 研究所或普通土壤）
+    draw_rect(r,Color(0.42,0.86,1.0,0.060))
+    draw_rect(r,Color(0.52,0.92,1.0,0.62),false,1.5)
+  else:
+   # 淡红轻框：与市政厅 / 已有建筑 / 工地重叠或受领土限制而不可建
+   draw_rect(r,Color(1.0,0.45,0.42,0.045))
+   draw_rect(r,Color(1.0,0.55,0.50,0.42),false,1.3)
 
 func anchor_on(c):
  if c.f==s.who:return true
@@ -839,10 +1622,9 @@ func anchor_on(c):
  return false
 
 func portrait(i,x,y,w):
- var tex=hd_tex.get("portraits",null)
- var m=PX_SCALE if tex!=null else 1
- if tex==null:tex=PORTRAITS
- draw_texture_rect_region(tex,Rect2(x,y,w,w),Rect2(40*i*m,0,40*m,40*m))
+ var tex=hd_tex.get("court_hd",COURT_HD_TEX)
+ var idx=clampi(i,0,7)
+ draw_texture_rect_region(tex,Rect2(x,y,w,w),Rect2(128*idx,0,128,128))
 
 func soldier(i,j,p,k,u=null):
  var fac=clampi(i,0,7)
@@ -857,6 +1639,13 @@ func soldier(i,j,p,k,u=null):
  if officer:mark(p.x,p.y-42.0*k,GOLD,5)
 
 func tile(i,p,k):
+ var bslot={0:0,1:1,2:2,3:3,4:4,5:5,7:6,10:7}.get(i,-1)
+ if bslot>=0:
+  draw_building_hd(bslot,p,62.0*k)
+  return
+ if i==11:
+  draw_town_hd(7,p,66.0*k)
+  return
  var tex=hd_tex.get("tiles",null)
  var m=PX_SCALE if tex!=null else 1
  if tex==null:tex=tiles
@@ -968,6 +1757,7 @@ func _fx_monitor():
   _fx_react_dup=0
   _fx_vis_time=-1.0
   _fx_vis_dup=0
+  _fx_dash_seen=-99.0
  var tie=0
  var tie_new=false
  var new_max=-1.0
@@ -1032,6 +1822,61 @@ func _fx_monitor():
   _fx_vis_dup=vmax_n
  elif vtie_new:
   _fx_vis_dup=vtie
+ _fx_dust_monitor()
+
+# 复用 fx_particles 对象池生成细小尘土（不新增粒子数组 / 贴图 / 节点）。
+func _fx_spawn_dust(world_p,col,dir,count=2,power=1.0):
+ _fx_ensure()
+ for i in int(count):
+  var sl=fx_particles[_fx_cursor]
+  _fx_cursor=(_fx_cursor+1)%FX_MAX
+  sl[0]=true
+  sl[1]=world_p.x-dir.x*randf_range(2.0,6.0)+randf_range(-3.5,3.5)
+  sl[2]=world_p.y-dir.y*randf_range(2.0,6.0)+randf_range(-4.0,1.5)
+  sl[3]=-dir.x*randf_range(4.0,15.0)*power+randf_range(-7.0,7.0)
+  sl[4]=-randf_range(7.0,22.0)*power+randf_range(-4.0,4.0)
+  sl[5]=randf_range(0.22,0.42)
+  sl[6]=sl[5]
+  sl[7]=float(randi_range(2,3))
+  sl[8]=col
+  sl[9]=randf_range(12.0,30.0)
+  sl[10]=randf_range(2.4,4.2)
+
+# 英雄疾跑 / Shift 冲刺闪避 / 骑兵（武将与骑乘部队）行军时脚后偶尔扬尘。
+func _fx_dust_monitor():
+ if cfg_quality<1 or paused or s.is_empty() or s.units.is_empty():return
+ # 1) Shift 冲刺闪避：每段残影起点到终点之间只触发一次爆发
+ var dash_t=float(player.get("dash_at",-99.0))
+ if dash_t>_fx_dash_seen+0.0001 and s.t-dash_t<=0.16:
+  _fx_dash_seen=dash_t
+  if terrain(player.p)!=1 and terrain(player.p)!=4:
+   var fd=float(face_dir(player,1.0))
+   _fx_spawn_dust(player.p+Vector2(-fd*7.0,0.0),Color(0.90,0.86,0.77,0.78),Vector2(fd,0.0),7,1.15)
+ elif dash_t<_fx_dash_seen-1.0:
+  _fx_dash_seen=dash_t
+ # 2) 长按 Shift 疾跑：沿脚后跟间歇扬起 2 粒细尘
+ if player.walk and Input.is_key_pressed(KEY_SHIFT) and terrain(player.p)!=1 and terrain(player.p)!=4 and time>=_fx_dust_at:
+  _fx_dust_at=time+0.105
+  var mv=player.p-player.last_p
+  var d1=mv.normalized() if mv.length_squared()>0.0001 else Vector2(float(face_dir(player,1.0)),0.0)
+  _fx_spawn_dust(player.p-Vector2(0.0,1.5),Color(0.89,0.85,0.76,0.66),d1,2,0.75)
+ # 3) 骑兵行军：骑乘战马的部队与武将（officer）每 0.12 秒最多 4 粒
+ if time>=_fx_cav_at:
+  _fx_cav_at=time+0.12
+  var spawned=0
+  var half_vx=690.0/zoom
+  var half_vy=390.0/zoom
+  for u in s.units:
+   if spawned>=4:break
+   if u.hp<=0 or not u.walk:continue
+   var mounted=u.kind=="officer" or (u.kind=="army" and u.has("gear") and int(u.gear[2])==10)
+   if not mounted or absf(wrap_dx(u.p.x,cam.x))>half_vx or absf(u.p.y-cam.y)>half_vy:continue
+   if u.f!=s.who and not sight.known(u.p):continue
+   if terrain(u.p)==1 or terrain(u.p)==4:continue
+   var mv2=u.p-u.last_p
+   var d2=mv2.normalized() if mv2.length_squared()>0.0001 else Vector2(1.0,0.0)
+   _fx_spawn_dust(u.p-Vector2(0.0,1.0),Color(0.82,0.78,0.69,0.60),d2,1,0.85)
+   spawned+=1
 
 # 每帧积分：重力 + 阻尼；paused 时冻结（仍保留当前画面）
 func _fx_update():
@@ -1066,6 +1911,7 @@ func _fx_draw():
 func combat_art():
  _fx_monitor()
  _fx_update()
+ _draw_dash_ghosts()
  for z in s.shots:
   if z.get("rocket",false):
    var q=point(z.aim)
@@ -1089,10 +1935,20 @@ func combat_art():
    var mid=(p+q)*.5+Vector2(6,-12)
    draw_polyline(PackedVector2Array([p,mid,q]),c,3)
   elif z[3]=="斩":
+   var base=z[1]*zoom
    var angle=z[6].angle()+t*1.4-.7
-   draw_arc(p,z[1]*zoom*(.62+.38*t),angle-1.12,angle+1.12,9,c,5)
+   # 主角挥砍剑气：2 层渐隐弧光残影拖在刀锋之后（超大规模军团战自动降级）
+   if (s.units.size()<=330 or z[1]>=45) and s.units.size()<520:
+    for li in 2:
+     var lag=0.075*float(li+1)
+     var ta=t-lag
+     if ta<0.0:continue
+     var la=angle-lag*1.5-float(li)*0.10
+     var lr=base*(.93+.32*t+0.06*float(li))
+     draw_arc(p,lr,la-1.24,la+1.24,10,Color(c.r,c.g,c.b,0.25*(1.0-ta)*(1.0-0.30*float(li))),5.8-1.5*float(li))
+   draw_arc(p,base*(.62+.38*t),angle-1.12,angle+1.12,9,c,5)
    if s.units.size()>330 and z[1]<45:continue
-   draw_arc(p,z[1]*zoom*(.55+.38*t),angle-.88,angle+.88,20,Color(PAPER,1-t),2)
+   draw_arc(p,base*(.55+.38*t),angle-.88,angle+.88,20,Color(PAPER,1-t),2)
   else:
    if s.units.size()>330 and z[1]<=20:
     draw_arc(p,z[1]*zoom*t,0,TAU,9,c,1.8)
@@ -1100,14 +1956,41 @@ func combat_art():
    draw_circle(p,z[1]*zoom*t,Color(c,.24*(1-t)))
    ring(p,z[1]*zoom*t,c)
  _fx_draw()
+ # 伤害飘字：普通白/元素色微弹；≥80 高伤与元素反应金边放大 + 横向随机散射 + 抛物线弹跳。
  for z in battle.labels:
-  var p=point(z[0])-Vector2(0,52*(s.t-z[3]))
-  txt(z[1],p.x+1,p.y+2,17,INK,1)
-  txt(z[1],p.x,p.y,17,colour(z[2]),1)
+  var age_l=maxf(0.0,s.t-float(z[3]))
+  if age_l>=0.82:continue
+  var big=z.size()>5 and bool(z[5])
+  var dx=float(z[4]) if z.size()>4 else 0.0
+  var dy=float(z[7]) if z.size()>7 else 0.0
+  var arc=sin(clampf(age_l/(0.30 if big else 0.24),0.0,1.0)*PI)
+  var p=point(z[0])+Vector2(dx,dy-52.0*age_l-(13.0 if big else 7.0)*arc)
+  if p.x<-130.0 or p.x>1410.0 or p.y<-90.0 or p.y>810.0:continue
+  var alpha=clampf((0.82-age_l)/0.18,0.0,1.0)
+  var sz=24 if big else 17
+  var msg=str(z[1])
+  var ci=clampi(int(z[2]),0,FLAG.size()-1)
+  var c=colour(ci)
+  if not big and ci==7:c=Color("fff8e6")
+  elif not big and ci==9:c=Color("ff9b8e")
+  var tw=font.get_string_size(msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x
+  var bx=roundf(p.x-tw*.5)
+  var by=roundf(p.y+sz*.36)
+  if big:
+   draw_string(font,Vector2(bx+2.0,by+3.0),msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,Color(0.03,0.06,0.09,0.74*alpha))
+   var border=Color(1.0,0.83,0.42,0.96*alpha)
+   for off in LABEL_OUTLINE:
+    draw_string(font,Vector2(bx+off.x,by+off.y),msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,border)
+   var fill=Color(1.0,0.97,0.86,alpha) if ci!=9 else Color(1.0,0.80,0.74,alpha)
+   draw_string(font,Vector2(bx,by),msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,fill)
+  else:
+   draw_string(font,Vector2(bx+1.0,by+2.0),msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,Color(0.03,0.07,0.10,0.74*alpha))
+   draw_string(font,Vector2(bx,by),msg,HORIZONTAL_ALIGNMENT_LEFT,-1,sz,Color(c.r,c.g,c.b,alpha))
  for z in battle.reactions:
   var age=s.t-z[3]
-  var p=point(z[0])-Vector2(0,32*zoom+21+age*30+21*z[4])
-  if not Rect2(-60,40,1400,690).has_point(p):continue
+  var rx=float(z[5]) if z.size()>5 else 0.0
+  var p=point(z[0])+Vector2(rx,-32*zoom-21-age*30-21*z[4])
+  if not Rect2(-70,40,1420,690).has_point(p):continue
   var alpha=clampf((1.35-age)*3,0,1)
   if z[1] in ["超载","绽放","碎冰","蒸发","熔化"]:
    var bump=sin(clampf(age/0.28,0.0,1.0)*PI)*9.0
@@ -1120,6 +2003,31 @@ func combat_art():
    txt(z[1],p.x,p.y,15,Color(colour(z[2]),alpha),1,true)
  # Q 技能瞄准提示改由 aim_overlay() 在 HUD 之后绘制，避免被右侧按钮遮挡。
 
+# Shift 元素闪避残影：起点到终点之间 3 个半透明青金/元素色分身，0.25 秒渐隐。
+func _draw_dash_ghosts():
+ if dash_ghosts.is_empty():return
+ var tex=hd_tex.get("heroes",HEROES_TEX)
+ var k=clampf(zoom,.98,2.6)*1.28
+ for g in dash_ghosts:
+  var age=time-float(g[2])
+  if age<0.0 or age>=0.25:continue
+  var a=1.0-age/0.25
+  var from=g[0]
+  var to=g[1]
+  var who=clampi(int(g[3]),0,7)
+  var src=Rect2((who%4)*128,floori(who/4.0)*128,128,128)
+  var gc=Color(0.55,0.93,1.0).lerp(colour(who),0.50)
+  for i in 3:
+   var f=0.16+float(i)*0.30
+   var p=point(from.lerp(to,f)).round()
+   if p.x<-80.0 or p.x>1360.0 or p.y<-110.0 or p.y>830.0:continue
+   var ga=a*(0.38-float(i)*0.09)
+   draw_set_transform(p,0,Vector2(1,1))
+   draw_texture_rect_region(tex,Rect2(-24.0*k,-48.0*k,48.0*k,48.0*k),src,Color(gc.r,gc.g,gc.b,ga))
+   draw_set_transform(p,0,Vector2(1,0.42))
+   draw_arc(Vector2.ZERO,k*11.5,0,TAU,18,Color(gc.r,gc.g,gc.b,ga*0.9),1.6,true)
+   draw_set_transform(Vector2.ZERO)
+
 func garrison(c):
  var n=0
  for u in around(c.p):
@@ -1127,6 +2035,9 @@ func garrison(c):
  return n
 
 func piece(i,p,k):
+ if i==1:
+  draw_prop_hd(5,p,48.0*k)
+  return
  var tex=hd_tex.get("small",null)
  var m=PX_SCALE if tex!=null else 1
  if tex==null:tex=small
@@ -1150,7 +2061,8 @@ func occupant(c,j):
 # 地面层：仅保留贴地微草点 / 水面波纹 / 山岩小石（-1/-2/-3）；树木与自然装饰交由 Y-Sort 实体层绘制。
 func ground_art():
  if zoom<.42:return
- var region=Rect2(world(Vector2(0,20)),world(Vector2(1280,682))-world(Vector2(0,20)))
+ # 以未环绕的相机中心矩形判定装饰缓存范围：跨接缝生成本身走网格取模，视口剔除走 point()（内置 wrap_dx）。
+ var region=Rect2(cam-Vector2(640.0,314.0)/zoom,Vector2(1280.0,662.0)/zoom)
  if not decor_bounds.encloses(region):
   decor_bounds=region.grow(155)
   generate_art()
@@ -1174,10 +2086,13 @@ func ground_art():
 
 func generate_art():
  cached_decor.clear()
+ # 东西圆柱循环：网格列号按 int(SIZE.x / 48) 取模，接缝两侧由同一周期生成，树木 / 礁石 / 装饰不会在接缝处消失。
+ var grid_x=int(SIZE.x/48.0)
  var a=decor_bounds.position/48
  var b=decor_bounds.end/48
  for y in range(floori(a.y),ceili(b.y)):
-  for x in range(floori(a.x),ceili(b.x)):
+  for gx in range(floori(a.x),ceili(b.x)):
+   var x=posmod(gx,grid_x)
    var hash_=absi((x*234323)^(y*1184533))
    var p=Vector2(x*48+6+hash_%36,y*48+6+(hash_>>5)%36)
    var t=terrain(p)
@@ -1206,17 +2121,26 @@ func generate_art():
 # Wave 1：切出每格后先 NEAREST 放大 PX_SCALE 倍并生成 Mipmap，local_sprites 保留逻辑尺寸 dim 供定位与缩放。
 func prepare_sheets():
  local_sprites.clear()
- for name_ in ["trees","decor","refugees"]:
-  var img=load("res://art/"+name_+".png").get_image()
+ # 树木（trees_hd 128px）与地表装饰（decor_hd 112px）全面切换至 HD-2D 精灵表 + Mipmaps，保留微风摆动与自然逻辑尺寸。
+ var hd_defs=[["trees_hd",128,56,Vector2(28,54)],["decor_hd",112,48,Vector2(24,45)]]
+ for d in hd_defs:
+  var img=load("res://art/"+d[0]+".png").get_image()
   if img.is_compressed():img.decompress()
   img.convert(Image.FORMAT_RGBA8)
-  var dim=32 if name_=="refugees" else 48
-  var anchors=SHEET_ANCHORS[name_]
+  var cell=int(d[1])
   for j in 8:
-   var tile_=img.get_region(Rect2i((j%4)*dim,int(j/4.0)*dim,dim,dim))
-   tile_.resize(dim*PX_SCALE,dim*PX_SCALE,Image.INTERPOLATE_NEAREST)
+   var tile_=img.get_region(Rect2i((j%4)*cell,int(j/4.0)*cell,cell,cell))
    tile_.generate_mipmaps()
-   local_sprites.append([ImageTexture.create_from_image(tile_),Vector2(anchors[j][0],anchors[j][1]),dim])
+   local_sprites.append([ImageTexture.create_from_image(tile_),d[3],int(d[2])])
+ var rimg=load("res://art/refugees.png").get_image()
+ if rimg.is_compressed():rimg.decompress()
+ rimg.convert(Image.FORMAT_RGBA8)
+ var ranch=SHEET_ANCHORS["refugees"]
+ for j in 8:
+  var tile_=rimg.get_region(Rect2i((j%4)*32,int(j/4.0)*32,32,32))
+  tile_.resize(32*PX_SCALE,32*PX_SCALE,Image.INTERPOLATE_NEAREST)
+  tile_.generate_mipmaps()
+  local_sprites.append([ImageTexture.create_from_image(tile_),Vector2(ranch[j][0],ranch[j][1]),32])
 
 func local_sprite(index,p,k,flip=false):
  var art=local_sprites[index]
@@ -1224,6 +2148,24 @@ func local_sprite(index,p,k,flip=false):
  var anchor=art[1]
  if flip:anchor.x=dim-anchor.x
  var rect=Rect2((p-anchor*k).round(),Vector2(-dim if flip else dim,dim)*k)
+ # 微风吹拂树冠：按世界坐标相位做顶部 1–2px 水平剪切，树根保持不动（仅精致画质）。
+ if index<8 and cfg_quality>=1:
+  var phase=p.x*0.013+p.y*0.019
+  var sway=sin(time*1.45+phase)*clampf(zoom*0.82,1.0,1.65)+sin(time*2.3+phase*1.7)*0.22
+  sway=clampf(sway,-2.0,2.0)
+  if absf(sway)>0.03:
+   var x0=rect.position.x
+   var x1=rect.end.x
+   var y0=rect.position.y
+   var y1=rect.end.y
+   var u0=1.0 if flip else 0.0
+   var u1=0.0 if flip else 1.0
+   draw_polygon(
+    PackedVector2Array([Vector2(x0+sway,y0),Vector2(x1+sway,y0),Vector2(x1,y1),Vector2(x0,y1)]),
+    PackedColorArray([Color.WHITE,Color.WHITE,Color.WHITE,Color.WHITE]),
+    PackedVector2Array([Vector2(u0,0.0),Vector2(u1,0.0),Vector2(u1,1.0),Vector2(u0,1.0)]),
+    art[0])
+   return
  draw_texture_rect(art[0],rect,false)
 
 func road_cache():
@@ -1261,24 +2203,51 @@ func explored_roads():
      points=PackedVector2Array()
   add_visible_road(points)
 
+# 东西循环道路偏移（-SIZE.x / 0 / +SIZE.x）：由 wrap_dx(路段中心x, cam.x) 与原点像之间的差选定，保证接缝两侧道路落在可见窗口内。
+func _wrap_shift_x(wx):
+ var c0=wrap_dx(0.0,cam.x)
+ var d=wrap_dx(wx,cam.x)
+ return roundf((d-c0-wx)/SIZE.x)*SIZE.x
+
+func _span_visible(a,b,half_w):
+ if a.y<cam.y-368.0/zoom-60.0 or a.y>cam.y+368.0/zoom+60.0:return false
+ if absf(wrap_dx(a.x,cam.x))>half_w+60.0+absf(b.x-a.x)*0.5:return false
+ return sight.known(a) and sight.known(b)
+
 func highways():
  explored_roads()
  var bounds=Rect2(cam-Vector2(665,368)/zoom,Vector2(1330,736)/zoom)
- draw_set_transform(point(Vector2.ZERO),0,Vector2(zoom,zoom))
+ var half_w=665.0/zoom
+ var base=point(Vector2.ZERO)
  for item in routes:
-  if not bounds.intersects(item[1]):continue
+  var ar: Rect2=item[1]
+  # 跨接缝可见性判定：X 走 wrap_in_x，Y 按视口范围；按 wrap_dx(中心x, cam.x) 选定 -SIZE.x / 0 / +SIZE.x 平移偏移再绘制。
+  if not wrap_in_x(ar,half_w) or ar.end.y<bounds.position.y or ar.position.y>bounds.end.y:continue
+  var shift=_wrap_shift_x(ar.get_center().x)
+  draw_set_transform(base+Vector2(shift*zoom,0.0),0,Vector2(zoom,zoom))
   # 极淡外侧泥土柔边：让道路自然嵌进地表，不抢主体
   draw_polyline(item[0],Color(0.33,0.25,0.16,0.09),maxf(18.0,3.0/zoom))
   draw_polyline(item[0],Color(0.36,0.27,0.17,0.15),maxf(14.5,2.2/zoom))
   draw_polyline(item[0],Color("926940"),maxf(12,1.7/zoom))
   draw_polyline(item[0],Color("e8bd7b"),maxf(9,1.15/zoom))
   if zoom>.35:draw_polyline(item[0],Color("f4d695"),4)
- if bounds.grow(560).has_point(SOUTH_A):great_bridge()
+ draw_set_transform(base,0,Vector2(zoom,zoom))
+ if absf(wrap_dx(SOUTH_A.x,cam.x))<=half_w+560.0 and SOUTH_A.y>=bounds.position.y-560.0 and SOUTH_A.y<=bounds.end.y+560.0:great_bridge()
  for span in atlas.bridges:
-  if bounds.grow(60).has_point(pos(span[0])) and sight.known(pos(span[0])) and sight.known(pos(span[1])):bridge(pos(span[0]),pos(span[1]))
+  var ba=pos(span[0])
+  var bb=pos(span[1])
+  if _span_visible(ba,bb,half_w):
+   var bsh=_wrap_shift_x((ba.x+bb.x)*0.5)
+   draw_set_transform(base+Vector2(bsh*zoom,0.0),0,Vector2(zoom,zoom))
+   bridge(ba,bb)
  if s.has("bridges"):
   for span in s.bridges:
-   if bounds.grow(60).has_point(span[0]) and sight.known(span[0]) and sight.known(span[1]):bridge(span[0],span[1])
+   var sa=span[0]
+   var sb=span[1]
+   if _span_visible(sa,sb,half_w):
+    var ssh=_wrap_shift_x((sa.x+sb.x)*0.5)
+    draw_set_transform(base+Vector2(ssh*zoom,0.0),0,Vector2(zoom,zoom))
+    bridge(sa,sb)
  draw_set_transform(Vector2.ZERO)
 
 func survey(u):
@@ -1303,7 +2272,11 @@ func trail_segment(a,b,col):
  else:draw_line(a,b,col,2)
 
 func palace(i,p,k):
- draw_texture_rect_region(hd_tex.get("palace",PALACE),Rect2((p-Vector2(96,181)*k).round(),Vector2(192,192)*k),Rect2(i*192,0,192,192))
+ var idx=clampi(i,0,7)
+ var tex=hd_tex.get("capitals_hd",CAPITALS_HD_TEX)
+ var sz=204.0*k
+ var src=Rect2((idx%4)*256,floori(idx/4.0)*256,256,256)
+ draw_texture_rect_region(tex,Rect2((p-Vector2(sz*.5,sz*.94)).round(),Vector2(sz,sz)),src)
 
 func chest_visible(z):return sight.known(z.p) and not z.done and zoom>=.65 and not z.sealed
 
@@ -1317,10 +2290,13 @@ func city_hit(c,at):
 
 func ground_lens():
  if not soil_view:return
- var a=world(Vector2(0,50))/40
- var b=world(Vector2(1280,720))/40
+ # 东西循环：X 网格按 SIZE.x / 40 取模，接缝两侧地块属性同样可显示。
+ var a=Vector2((cam.x-640.0/zoom)/40.0,(cam.y-284.0/zoom)/40.0)
+ var b=Vector2((cam.x+640.0/zoom)/40.0,(cam.y+386.0/zoom)/40.0)
+ var gx_n=int(SIZE.x/40.0)
  if zoom>=.62:
-  for x in range(floori(a.x),ceili(b.x)):
+  for gx in range(floori(a.x),ceili(b.x)):
+   var x=posmod(gx,gx_n)
    for y in range(floori(a.y),ceili(b.y)):
     var p=Vector2(x*40+20,y*40+20)
     if not Rect2(Vector2.ZERO,SIZE).has_point(p):continue
@@ -1512,15 +2488,138 @@ func frontier_overlay(u,p,k):
  overlay_buf.append(["tag",("耕地机" if machine else "棕熊")+"  %d"%ceili(u.hp),top,RED,14,false])
  overlay_buf.append(["bar",p.x-25,top.y+12,50,4,u.hp/u.maxhp,RED])
 
+# ============================ v1.1 柔和昼夜循环 + 夜景灯火（永不过暗） ============================
+# 曲线：x∈[0,1] 相位，相邻关键点用 smoothstep 平滑过渡；夜晚峰值 1.0 仅用于灯光点亮，蓝色罩层最大 alpha ≤ 0.14。
+func _dn_curve(keys,x):
+ for i in range(keys.size()-1):
+  var a=keys[i]
+  var b=keys[i+1]
+  if x<=b.x:
+   var f=clampf((x-a.x)/maxf(0.0001,b.x-a.x),0.0,1.0)
+   f=f*f*(3.0-2.0*f)
+   return lerpf(a.y,b.y,f)
+ return float(keys[keys.size()-1].y)
+
+func _daynight_update():
+ _dn_night=0.0
+ _dn_sunset=0.0
+ _dn_morning=0.0
+ _dn_shadow=1.0
+ if not cfg_daynight or s.is_empty():return
+ var ph=fposmod(float(s.t),DAY)/DAY
+ _dn_phase=ph
+ _dn_night=_dn_curve(DN_NIGHT,ph)
+ _dn_sunset=_dn_curve(DN_SUNSET,ph)
+ _dn_morning=_dn_curve(DN_MORNING,ph)
+ # 黄昏投影略拉长（沿左上光源的相反方向），清晨与正午保持标准长度。
+ _dn_shadow=1.0+0.52*_dn_sunset
+
+func _daynight_grade():
+ if _dn_morning>0.003:
+  draw_rect(Rect2(0,0,1280,720),Color(1.0,0.85,0.64,0.050*_dn_morning))
+ if _dn_sunset>0.003:
+  draw_rect(Rect2(0,0,1280,720),Color(1.0,0.56,0.25,0.12*_dn_sunset))
+ if _dn_night>0.003:
+  # 暮夜深蓝轻罩：最大不透明度 0.14，保证战场 100% 清晰可读。
+  draw_rect(Rect2(0,0,1280,720),Color(0.055,0.11,0.46,0.14*_dn_night))
+
+# 多层半透明暖光晕（外层柔扩散 → 中层光雾 → 内层亮芯），以叠层近似 Additive 泛光质感。
+func _light_glow(p,r,col,a,core=null):
+ if a<=0.004 or r<=0.4:return
+ if core==null:core=Color(1.0,0.95,0.80)
+ draw_circle(p,r*2.65,Color(col.r,col.g,col.b,a*0.10))
+ draw_circle(p,r*1.65,Color(col.r,col.g,col.b,a*0.17))
+ draw_circle(p,r*0.92,Color(col.r,col.g,col.b,a*0.27))
+ draw_circle(p,r*0.42,Color(core.r,core.g,core.b,a*0.62))
+
+func _night_lights():
+ var nk=clampf((_dn_night-0.10)/0.30,0.0,1.0)
+ if nk<=0.0:return
+ var warm=Color(1.0,0.76,0.40)
+ var warm_core=Color(1.0,0.95,0.78)
+ # 1) 主城窗格与尖塔 / 城镇市政厅
+ for c in s.cities:
+  if c.f>=9 or not known_city(c):continue
+  var p=point(c.p)
+  if p.x<-420.0 or p.x>1700.0 or p.y<-700.0 or p.y>1320.0:continue
+  var k=clampf(zoom*1.09,.19 if c.idx<7 else .40,3.54)
+  if c.idx==FREE_CITY:
+   var fk=k*.56
+   var base0=nk*(0.94+0.06*sin(time*2.2+7.0))
+   for off in PALACE_WINDOWS[7]:
+    _light_glow(p+off*fk, maxf(4.0,6.2*fk), warm, 0.68*base0, warm_core)
+   for off in PALACE_SPIRES[7]:
+    _light_glow(p+off*fk, maxf(3.2,4.6*fk), Color(1.0,0.82,0.48), 0.52*base0, warm_core)
+  elif c.idx<7:
+   var base=nk*(0.94+0.06*sin(time*2.2+float(c.idx)*1.3))
+   var wl=PALACE_WINDOWS[c.idx]
+   for wi in wl.size():
+    var off=wl[wi]
+    _light_glow(p+off*k, 6.8*k*(0.92+0.08*sin(time*3.1+float(wi)*0.9+c.idx)), warm, 0.72*base, warm_core)
+   var sl=PALACE_SPIRES[c.idx]
+   for si in sl.size():
+    _light_glow(p+sl[si]*k, 4.8*k, Color(1.0,0.82,0.48), 0.58*base, warm_core)
+  else:
+   if c.f>=7 and zoom<.42:continue
+   _light_glow(p+Vector2(0,-33.0*k), 10.0*k, warm, 0.68*nk, warm_core)
+   _light_glow(p+Vector2(-17.0*k,-19.0*k), 5.2*k, warm, 0.42*nk, warm_core)
+   _light_glow(p+Vector2(17.0*k,-19.0*k), 5.2*k, warm, 0.42*nk, warm_core)
+ # 2) 冶矿厂炉口（含在建？仅已落成 plot kind==2）
+ for c in s.cities:
+  if c.f>=9:continue
+  if c.f!=s.who and not (c.get("visited",false) and known_city(c)):continue
+  if absf(wrap_dx(c.p.x,cam.x))>radius(c)+760.0/maxf(zoom,.3) or absf(c.p.y-cam.y)>radius(c)+760.0/maxf(zoom,.3):continue
+  var kk=clampf(zoom*1.09,.19 if c.idx<7 else .40,3.54)
+  for j in c.plots.size():
+   if c.plots[j]!=2 or not sight.known(plot(c,j)):continue
+   var b=point(plot(c,j))
+   if b.x<-70.0 or b.x>1350.0 or b.y<-40.0 or b.y>780.0:continue
+   var pul=0.5+0.5*sin(time*4.2+float(j)*1.7+b.x*0.013)
+   _light_glow(b+Vector2(-3.4*kk,-12.5*kk), 15.5*kk, Color(1.0,0.56,0.24), (0.42+0.15*pul)*nk, Color(1.0,0.88,0.56))
+ # 3) 璃月大桥灯柱（与 great_bridge 的 i%10==0 或 i==35 灯位一致）
+ var ba=SOUTH_A+Vector2(-13.0,0.0)
+ var bb=SOUTH_B+Vector2(-13.0,0.0)
+ var bh=(bb.y-ba.y)/40.0
+ var bz=clampf(zoom,.6,2.4)
+ for i in 40:
+  if not (i%10==0 or i==35):continue
+  var bpw=ba+Vector2(0.0,bh*float(i))
+  if not sight.known(bpw):continue
+  for sign_ in [-1,1]:
+   var lsp=point(Vector2(bpw.x+float(sign_)*55.0,bpw.y-29.0))
+   if lsp.x<-40.0 or lsp.x>1320.0 or lsp.y<-30.0 or lsp.y>760.0:continue
+   _light_glow(lsp, 11.5*bz, Color(1.0,0.68,0.30), (0.64+0.07*sin(time*5.2+float(i)+float(sign_)))*nk, Color(1.0,0.92,0.66))
+ # 4) 地脉之花（藏金暖金 / 启示清蓝）
+ for lz in s.get("ley",[]):
+  if typeof(lz)!=TYPE_DICTIONARY:continue
+  if str(lz.get("state","idle"))=="cleared":continue
+  var lp=point(lz.p)
+  if lp.x<-70.0 or lp.x>1350.0 or lp.y<-60.0 or lp.y>800.0:continue
+  var lk=clampf(zoom,.62,2.4)
+  var lkind=int(lz.get("kind",0))
+  var lcol=Color(1.0,0.80,0.40) if lkind==0 else Color(0.42,0.78,1.0)
+  var lcore=Color(1.0,0.93,0.72) if lkind==0 else Color(0.86,0.97,1.0)
+  _light_glow(lp+Vector2(0,-15.0*lk), 21.0*lk, lcol, (0.64+0.10*sin(time*2.6+float(lkind)))*nk, lcore)
+ # 5) 仙灵柱
+ for w in s.wisps:
+  if not (w.seen or sight.known(w.home)):continue
+  var wp=point(w.home)
+  if wp.x<-60.0 or wp.x>1340.0 or wp.y<-30.0 or wp.y>780.0:continue
+  var wk=clampf(zoom,.65,2.5)
+  _light_glow(wp+Vector2(0,-34.0*wk), 15.0*wk, Color(0.38,0.86,1.0), (0.46+0.08*sin(time*2.2+w.home.x*0.01))*nk, Color(1.0,0.93,0.72))
+
 # ============================ Wave 1：世界层动态光影调色与七国生态微粒 ============================
 func world_atmosphere():
- if screen!="map" or cfg_quality<1 or tab==6:return
+ if screen!="map" or tab==6:return
  if DisplayServer.get_name()=="headless":return
  if s.is_empty():return
  var era=int(s.get("era",0))
  var abyss=float(s.get("abyss",0.0))
- _atmo_vignette(era,abyss)
- _atmo_particles(regions.location(cam),era)
+ if cfg_quality>=1:_atmo_vignette(era,abyss)
+ if cfg_daynight:
+  _daynight_grade()
+  if _dn_night>0.10:_night_lights()
+ if cfg_quality>=1:_atmo_particles(regions.location(cam),era)
 
 func _atmo_prep():
  if _vg_ready:return
@@ -1553,6 +2652,8 @@ func _atmo_vignette(era,abyss):
   ec=Color(0.17,0.045,0.14,1.0).lerp(Color(0.24,0.055,0.10,1.0),mixv)
  elif era>=2:
   ec=Color(0.05,0.072,0.095,1.0)
+ if _dn_night>0.01:
+  ec=ec.lerp(Color(0.018,0.040,0.150,1.0),clampf(_dn_night*0.85,0.0,0.85))
  var c_out=Color(ec.r,ec.g,ec.b,ea)
  var c_mid=Color(ec.r,ec.g,ec.b,emid)
  var c_in=Color(ec.r,ec.g,ec.b,0.0)
@@ -1572,6 +2673,16 @@ func _atmo_vignette(era,abyss):
  elif era>=2:
   sun_a=0.056
   sc=Color(1.0,0.82,0.56,1.0)
+ # 昼夜：黄昏琥珀夕阳增强左上金光（投影同步在 ground_shadow 中略拉长）；暮夜改为淡蓝月辉；清晨微暖。
+ if _dn_sunset>0.001:
+  sun_a=maxf(sun_a,0.072)+0.135*_dn_sunset
+  sc=sc.lerp(Color(1.0,0.66,0.30,1.0),clampf(_dn_sunset*0.88,0.0,0.88))
+ elif _dn_night>0.01:
+  sun_a=maxf(0.050,sun_a*(1.0-0.45*_dn_night))
+  sc=sc.lerp(Color(0.58,0.70,1.0,1.0),clampf(_dn_night*0.86,0.0,0.86))
+ if _dn_morning>0.001:
+  sun_a+=0.036*_dn_morning
+  sc=sc.lerp(Color(1.0,0.86,0.64,1.0),clampf(_dn_morning*0.55,0.0,0.55))
  draw_polygon(_vg_sun1,PackedColorArray([Color(sc.r,sc.g,sc.b,sun_a*0.30),Color(sc.r,sc.g,sc.b,0.0),Color(sc.r,sc.g,sc.b,0.0)]))
  draw_polygon(_vg_sun2,PackedColorArray([Color(sc.r,sc.g,sc.b,sun_a*0.45),Color(sc.r,sc.g,sc.b,0.0),Color(sc.r,sc.g,sc.b,0.0)]))
  draw_polygon(_vg_sun3,PackedColorArray([Color(sc.r,sc.g,sc.b,sun_a*0.70),Color(sc.r,sc.g,sc.b,sun_a*0.20),Color(sc.r,sc.g,sc.b,0.0)]))

@@ -5,6 +5,9 @@ extends "res://screens_layer.gd"
 
 # Wave 1：记录 Civ 6 城市视图当前已居中的城市；仅在进入/切换城市时居中一次，不打断玩家自由平移。
 var civ_view_city=-1
+# HOI4 式边缘滚屏：屏幕四边感应带宽度（px）与普通地图 WASD 自动回锁计时。
+const EDGE_MARGIN=22.0
+var wasd_relock=0.0
 
 func load_settings():
  var cf=ConfigFile.new()
@@ -15,6 +18,8 @@ func load_settings():
   cfg_res=int(cf.get_value("video","resolution",cfg_res))
   cfg_quality=clampi(int(cf.get_value("video","quality",cfg_quality)),0,1)
   cfg_shake=bool(cf.get_value("video","shake",cfg_shake))
+  cfg_daynight=bool(cf.get_value("video","daynight",cfg_daynight))
+  cfg_edge_pan=bool(cf.get_value("video","edge_pan",cfg_edge_pan))
  cfg_res=clampi(cfg_res,0,RESOLUTIONS.size()-1)
  apply_settings()
 
@@ -26,6 +31,8 @@ func save_settings():
  cf.set_value("video","resolution",cfg_res)
  cf.set_value("video","quality",cfg_quality)
  cf.set_value("video","shake",cfg_shake)
+ cf.set_value("video","daynight",cfg_daynight)
+ cf.set_value("video","edge_pan",cfg_edge_pan)
  cf.save(SETTINGS_PATH)
 
 func apply_settings():
@@ -73,6 +80,15 @@ func build_shore():
  shore.material.set_shader_parameter("seabed",land)
  shore.material.set_shader_parameter("nav",ImageTexture.create_from_image(mask))
  add_child(shore)
+ # 东西向圆柱循环：左右各挂一份克隆精灵，共享地形贴图与着色器材质，跨接缝时与本体无缝衔接海面。
+ for clone in [shore_l,shore_r]:
+  clone.texture=land
+  clone.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+  clone.centered=false
+  clone.z_index=-2
+  clone.material=shore.material
+  clone.visible=false
+  add_child(clone)
 
 func build_fog():
  # 战争迷雾精灵：z=-1 位于海岸地形（shore，z=-2）之上、主节点绘制的角色 / 城镇 / HUD 之下；全屏列国全图时隐藏。
@@ -93,20 +109,39 @@ func build_fog():
    if fog_sprite.texture!=null:mat.set_shader_parameter("veil_tex",fog_sprite.texture)
    fog_sprite.material=mat
  add_child(fog_sprite)
+ # 东西向圆柱循环：迷雾左右克隆共享贴图与材质，跨接缝时视野云雾同步无缝铺开。
+ for clone in [fog_l,fog_r]:
+  clone.texture=fog_sprite.texture
+  clone.material=fog_sprite.material
+  clone.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+  clone.centered=false
+  clone.z_index=-1
+  clone.visible=false
+  add_child(clone)
 
 func sync_fog():
  # 迷雾精灵与 shore 共用世界投影：每帧同步贴图、位置与着色器参数（_draw 内调用，不单独排队重绘）。
- fog_sprite.visible=(screen=="map" and tab!=6)
- if not fog_sprite.visible:return
+ # 列国全图（tab==6）或非地图界面时，本体与左右克隆一并隐藏。
+ if screen!="map" or tab==6:
+  fog_sprite.visible=false
+  fog_l.visible=false
+  fog_r.visible=false
+  return
  var vt=sight.texture() if sight.tex!=null else null
  if vt!=null and fog_sprite.texture!=vt:fog_sprite.texture=vt
- fog_sprite.position=point(Vector2.ZERO)
- if fog_sprite.texture!=null:fog_sprite.scale=SIZE*zoom/fog_sprite.texture.get_size()
+ for clone in [fog_l,fog_r]:
+  if clone.texture!=fog_sprite.texture:clone.texture=fog_sprite.texture
+  if clone.material!=fog_sprite.material:clone.material=fog_sprite.material
+ fog_sprite.visible=true
+ if fog_sprite.texture!=null:
+  fog_sprite.scale=SIZE*zoom/fog_sprite.texture.get_size()
+  for clone in [fog_l,fog_r]:clone.scale=fog_sprite.scale
  if fog_sprite.material is ShaderMaterial:
   var mat=fog_sprite.material as ShaderMaterial
   if vt!=null:mat.set_shader_parameter("veil_tex",vt)
   mat.set_shader_parameter("elapsed_time",time)
   mat.set_shader_parameter("detail_level",float(cfg_quality))
+ # 具体坐标与逐份可见性由 render_layer.gd map_draw() 按 base_x ± span_x 逐帧同步。
 
 func _ready():
  setup()
@@ -152,6 +187,10 @@ func enter():
  remote_active=false
  return_to_city=false
  civ_view_city=-1
+ hitstop_left=0.0
+ dash_ghosts.clear()
+ hover_build_kind=-1
+ update_civ_shift()
  title_slots=false
  title_codex=false
  ending_show_history=false
@@ -167,6 +206,11 @@ func enter():
  recruit_page=0
  army_focus_city=-1
  ruin_back=-1
+ tech_scroll_x=0.0
+ tech_drag=false
+ tech_era=0
+ focus_scroll=Vector2.ZERO
+ focus_drag=false
  shake_vec=Vector2.ZERO
  shake_until=0.0
  watching=-1
@@ -416,12 +460,18 @@ func draw_tab_panel():
   31:world_panel()
   32:tech_tree_view()
   33:city_policy_page()
+  34:focus_tree_view()
 
 func _draw():
  paper_mode=false
+ update_civ_shift()
  tip_title=""
  tip_rows=[]
- shore.visible=screen=="map"
+ # 海岸地形与左右循环克隆：非地图界面或列国全图（tab==6）时全部隐藏；逐份可见性随后由 map_draw() 按接缝相交精确设定。
+ var base_vis=screen=="map" and tab!=6
+ shore.visible=base_vis
+ shore_l.visible=base_vis
+ shore_r.visible=base_vis
  sync_fog()
  # 精细地形着色器的动态参数：与画质档位（0 标准 / 1 精致）及全局时间同步；magnification 由 map_draw 每帧刷新。
  if screen=="map" and shore.material is ShaderMaterial:
@@ -457,6 +507,8 @@ func _draw():
   cover()
   return
  map_draw()
+ # Civ 6 悬停契约：本帧地图预览已消费上一帧的 hover_build_kind，随即重置；稍后右侧建造抽屉按当前鼠标重新写入。
+ hover_build_kind=-1
  # 世界大气层（暗角 / 七国生态微粒 / 时代色调）仅覆盖游戏世界，位于 HUD、抽屉与城市面板之下。
  world_atmosphere()
  if s.get("event","")!="":
@@ -550,9 +602,11 @@ func center_city_cam():
  watching=city
  cam=s.cities[city].p
  follow=false
- zoom=clampf(zoom,1.05,1.6)
+ # 进入 Civ 6 视图时收束到可纵览领土的倍率（仍可滚轮缩放 / WASD 平移），避免最佳地块躲在顶栏与底条后。
+ zoom=clampf(zoom,0.80,0.92)
+ update_civ_shift()
 
-func focus(p):
+func focus_cam(p):
  cam=p
  follow=false
  tab=-1
@@ -564,10 +618,96 @@ func open(j):
   world_page=0
   crisis_focus=0
  if j==2:detach()
+ tech_drag=false
+ focus_drag=false
  tab=-1 if tab==j else j
+ if tab==32:clamp_tech_scroll()
+ if tab==34:clamp_focus_scroll()
  order=-1
  page=0
  if j==0 and homes(s.who).size()>0 and s.cities[city].f!=s.who:city=homes(s.who)[0].idx
+
+func _hot_at_prefix(pos,prefixes):
+ for h in hot:
+  if not h[0].has_point(pos):continue
+  var k=str(h[1])
+  for pref in prefixes:
+   if k.begins_with(str(pref)):return true
+ return false
+
+func _tech_scroll_from_x(x):
+ var track=TECH_BAR_RECT
+ var thumb_w=maxf(40.0,track.size.x*TECH_VIEW.size.x/tech_content_width())
+ var usable=maxf(1.0,track.size.x-thumb_w)
+ var ratio=clampf((x-track.position.x-thumb_w*0.5)/usable,0.0,1.0)
+ tech_scroll_x=ratio*tech_scroll_max()
+
+# 科技树（tab 32）/ 国策树（tab 34）的滚轮平移、滚动条与空白拖拽；由 _input 在通用点击前调用。
+func _tree_mouse_button(event):
+ var pressed=bool(event.pressed)
+ if tab==32:
+  if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+   if not point_in_ui(mouse):return false
+   tech_scroll_x+=(96.0 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -96.0)
+   clamp_tech_scroll()
+   return true
+  if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_MIDDLE]:
+   if pressed:
+    if event.button_index==MOUSE_BUTTON_LEFT and _hot_at_prefix(mouse,["tech_start:","tech_era:","close"]):return false
+    var in_track=(mouse.x>=TECH_BAR_RECT.position.x and mouse.x<=TECH_BAR_RECT.end.x and mouse.y>=TECH_BAR_RECT.position.y-4.0 and mouse.y<=TECH_BAR_RECT.end.y+4.0)
+    if in_track:
+     _tech_scroll_from_x(mouse.x)
+     tech_drag=true
+     tech_drag_at=mouse.x
+     tech_drag_scroll=tech_scroll_x
+     return true
+    if TECH_VIEW.has_point(mouse):
+     if event.button_index==MOUSE_BUTTON_LEFT and _hot_at_prefix(mouse,["tech_start:"]):return false
+     tech_drag=true
+     tech_drag_at=mouse.x
+     tech_drag_scroll=tech_scroll_x
+     return true
+    return false
+   if tech_drag:
+    tech_drag=false
+    return true
+   return false
+  return false
+ if tab==34:
+  if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+   if not point_in_ui(mouse):return false
+   var sign_=1.0 if event.button_index==MOUSE_BUTTON_WHEEL_DOWN else -1.0
+   var mv=Vector2(sign_*96.0,0.0) if event.shift_pressed else Vector2(0.0,sign_*72.0)
+   focus_scroll=clamp_focus_scroll()+mv
+   clamp_focus_scroll()
+   return true
+  if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_MIDDLE]:
+   if pressed:
+    if event.button_index==MOUSE_BUTTON_LEFT and _hot_at_prefix(mouse,["focus_start:","focus_cancel","close"]):return false
+    if FOCUS_VIEW.has_point(mouse):
+     if event.button_index==MOUSE_BUTTON_LEFT and _hot_at_prefix(mouse,["focus_start:"]):return false
+     focus_drag=true
+     focus_drag_at=mouse
+     focus_drag_scroll=focus_scroll
+     return true
+    return false
+   if focus_drag:
+    focus_drag=false
+    return true
+   return false
+  return false
+ return false
+
+func _tree_mouse_motion():
+ if tab==32 and tech_drag:
+  tech_scroll_x=clampf(tech_drag_scroll-(mouse.x-tech_drag_at),0.0,tech_scroll_max())
+  return true
+ if tab==34 and focus_drag:
+  var mx=focus_scroll_max()
+  var want=focus_drag_scroll-(mouse-focus_drag_at)
+  focus_scroll=Vector2(clampf(want.x,0.0,mx.x),clampf(want.y,0.0,mx.y))
+  return true
+ return false
 
 func assign(u,k):
  if u==null:return
@@ -663,6 +803,16 @@ func command(key):
    save_settings()
    hint("画质模式：" + ("精致 HD-2D" if cfg_quality == 1 else "标准像素"))
    return
+  "daynight":
+   cfg_daynight=not cfg_daynight
+   save_settings()
+   hint("昼夜光影：" + ("开" if cfg_daynight else "关"))
+   return
+  "edge_pan":
+   cfg_edge_pan=not cfg_edge_pan
+   save_settings()
+   hint("边缘滚屏：" + ("开" if cfg_edge_pan else "关"))
+   return
   "endless_continue":
    if bool(s.get("endless",false)) and s.won!="":
     s.endless_cleared=true
@@ -720,7 +870,7 @@ func command(key):
    return
   "capital":
    var free_city=s.cities[FREE_CITY]
-   player.dest=free_city.p+Vector2(0,14)
+   auto_route_to(free_city.p+Vector2(0,14))
    follow=true
    tab=-1
    hint("正前往星渡城，靠近市政厅按 F 和平接管")
@@ -870,7 +1020,7 @@ func command(key):
    var den=closest(player.p,s.units.filter(func(z):return z.kind=="den" and z.hp>0 and z.seen))
    if den!=null:
     if group_ids.is_empty():
-     player.dest=den.p+den.p.direction_to(player.p)*68
+     auto_route_to(den.p+den.p.direction_to(player.p)*68)
      follow=true
      hint("前往最近的巢穴。靠近后朝巢穴按住空格攻击。")
     else:
@@ -935,7 +1085,7 @@ func command(key):
       tab=25
     else:send(nation,["赠礼","示警","通商","联合","议和"][v])
    elif key.begins_with("army") and u!=null:
-    if v==2:focus(u.p)
+    if v==2:focus_cam(u.p)
     else:selected=team[posmod(team.find(u)+(-1 if v==0 else 1),team.size())].uid
    elif key.begins_with("order") and u!=null:
     selected=u.uid
@@ -957,7 +1107,8 @@ func box_finish(a,b,add):
  if group_ids.is_empty():hint("框内没有己方部队")
 
 func enlist_selected():
- var slots=FOLLOW_LIMIT-roster_army().size()
+ # 编队上限 = 基础 8 + 科技（七国协战盟约 u_trav_2 等）+ 国策 follow 加成。
+ var slots=follow_limit(s.who)-roster_army().size()
  var joined=0
  var remaining=[]
  for u in group_army():
@@ -972,7 +1123,7 @@ func enlist_selected():
  if remaining.size()>0:
   group_ids=remaining
   hint("随从部队已满 · 新增 %d 队，%d 队仍可临时调遣"%[joined,remaining.size()])
- else:hint("已加入 %d 队 · 随从 %d / %d"%[joined,roster_army().size(),FOLLOW_LIMIT])
+ else:hint("已加入 %d 队 · 随从 %d / %d"%[joined,roster_army().size(),follow_limit(s.who)])
 
 func send_home(team):
  var count=0
@@ -1079,6 +1230,16 @@ func issue_target(team,target,append,first=-1):
   # Keep the last garrison through temporary orders.
  hint(["已追加行军点" if append else "部队出发","前往驻守 · "+CAPS[maxi(0,target.city)],"集中攻击目标"][target.type])
 
+# 自动寻路接管：写入新目标并清空手动接管标记与旧导航缓存，下一次 walk/roads.next 按时间最优引擎重新规划。
+# （右键/左键点图、追踪跳转、首都/悬赏/巢穴引导都走这里，保证 Shift 疾跑沿路加速不打断自动寻路、WASD 手动可立即接管）
+func auto_route_to(p):
+ last_hero=Vector2.ZERO
+ player.dest=p
+ player.erase("nav_goal")
+ player.stuck=0
+ player.rescue_n=0
+ player.rescue_at=-99.0
+
 func click_map():
  if mouse.y<62 or mouse.y>608:return
  var p=world(mouse)
@@ -1098,7 +1259,7 @@ func click_map():
   order=-1
   hint("部队正在执行命令")
   return
- player.dest=entrance(p)
+ auto_route_to(entrance(p))
 
 func _input(event):
  # 统一换算到画布本地坐标，避免缩放/高 DPI/全屏下点击与绘制错位。
@@ -1233,6 +1394,8 @@ func _input(event):
      elif place_building(s.cities[city],plot_kind,world(mouse)):stop_site()
    return
  if event is InputEventMouseButton:
+  if screen=="map" and tab in [32,34] and _tree_mouse_button(event):
+   return
   if event.button_index==MOUSE_BUTTON_MIDDLE:
    drag=event.pressed
    return
@@ -1276,12 +1439,13 @@ func _input(event):
    if style=="civ_city":
     # Civ 6 城市视图：命中顶栏/导航条/分体面板时消费事件，不穿透到地图。
     if point_in_ui(mouse):return
-    # 空白地图：滚轮以鼠标世界坐标为锚缩放。
+    # 空白地图：滚轮以鼠标世界坐标为锚缩放；接缝处增量走 wrap_dx，避免镜头跳变。
     if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
      var wz=world(mouse)
      follow=false
      zoom=clampf(zoom*(1.16 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),.035,3.25)
-     cam+=wz-world(mouse)
+     var nw=world(mouse)
+     cam+=Vector2(wrap_dx(wz.x,nw.x),wz.y-nw.y)
      return
     # 空白地图：右键按下/拖动平移镜头（复用 looking / pan_at / pan_start / dragged_right）。
     if event.button_index==MOUSE_BUTTON_RIGHT:
@@ -1311,7 +1475,9 @@ func _input(event):
     if event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
      var wz2=world(mouse)
      zoom=clampf(zoom*(1.16 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),.035,3.25)
-     if not follow:cam+=wz2-world(mouse)
+     if not follow:
+      var nw2=world(mouse)
+      cam+=Vector2(wrap_dx(wz2.x,nw2.x),wz2.y-nw2.y)
      return
     if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT] and event.pressed:tab=-1
     return
@@ -1335,7 +1501,7 @@ func _input(event):
       if sd<best_sd:best_sd=sd;best_spot=z
      if best_spot!=null:p=best_spot.p
     if observing and (event.button_index!=MOUSE_BUTTON_RIGHT or group_ids.is_empty()):
-     focus(p)
+     focus_cam(p)
      watch_at(point(p))
      return
     if event.button_index==MOUSE_BUTTON_RIGHT:
@@ -1343,9 +1509,9 @@ func _input(event):
      elif hit_city>=0 and not observing and anchor_on(s.cities[hit_city]):
       if teleport_to_city(s.cities[hit_city]):tab=-1
       return
-     else:player.dest=p
+     else:auto_route_to(p)
      tab=-1
-    elif event.button_index==MOUSE_BUTTON_LEFT:focus(p)
+    elif event.button_index==MOUSE_BUTTON_LEFT:focus_cam(p)
    return
   if tab>=0:
    if not Rect2(302,82,676,486).has_point(mouse) or event.button_index==MOUSE_BUTTON_RIGHT:tab=-1
@@ -1379,12 +1545,16 @@ func _input(event):
     if attack_move:attack_move=false
     elif order>=0:order=-1
     elif not group_ids.is_empty():arrange(world(mouse),event.shift_pressed)
-    else:player.dest=entrance(world(mouse));last_hero=Vector2.ZERO
+    else:auto_route_to(entrance(world(mouse)))
    MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN:
     var old=world(mouse)
     zoom=clampf(zoom*(1.16 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.16),.035,3.25)
-    if not follow:cam+=old-world(mouse)
+    if not follow:
+     var nw3=world(mouse)
+     cam+=Vector2(wrap_dx(old.x,nw3.x),old.y-nw3.y)
  if screen!="map" or s.offer or s.won!="":return
+ if event is InputEventMouseMotion and screen=="map" and tab in [32,34] and _tree_mouse_motion():
+  return
  if event is InputEventMouseMotion and looking and ((observing and tab<0) or (tab>=0 and panel_style(tab)=="civ_city")):
   if mouse.distance_to(pan_at)>=6:dragged_right=true
   if dragged_right:
@@ -1423,7 +1593,7 @@ func _input(event):
   elif k==KEY_F3:stats=not stats
   elif k==KEY_F5:save_game()
   elif k==KEY_F9:restore()
-  elif k==KEY_C:command("locate" if observing or tab>=0 else "observe")
+  elif k==KEY_C:command("locate" if observing or tab>=0 or (not follow and not placing) else "observe")
   elif observing:return
   elif tab<0 and k==KEY_Q:command("castQ")
   elif tab<0 and k==KEY_E:command("castE")
@@ -1433,7 +1603,19 @@ func _input(event):
   elif tab<0 and k==KEY_F:command("use")
 
 func _process(dt):
- time+=dt
+ # F3 性能条：平滑真实帧耗时。Civ 6 悬停态在地图预览消费后由 _draw 重置，再由本帧右侧抽屉写入下一帧悬停。
+ perf_ms=lerpf(perf_ms,clampf(dt*1000.0,1.0,200.0),0.08)
+ # 微顿帧：仅短暂放慢视觉时钟（anim/粒子/弹字），模拟仍按真实 dt 推进，且 headless 自动跳过。
+ var vdt=dt
+ if hitstop_left>0.0:
+  if DisplayServer.get_name()=="headless":hitstop_left=0.0
+  else:
+   hitstop_left=maxf(0.0,hitstop_left-dt)
+   vdt=dt*0.06
+ time+=vdt
+ if not dash_ghosts.is_empty():
+  for gi in range(dash_ghosts.size()-1,-1,-1):
+   if time>=float(dash_ghosts[gi][2])+0.25:dash_ghosts.remove_at(gi)
  update_shake()
  var ak="%d|%d|%d"%[tab,front_step if (screen=="title" and front_step==1) else -1,1 if screen=="map" else 0]
  if ak!=anim_key:
@@ -1454,14 +1636,37 @@ func _process(dt):
     civ_view_city=city
     center_city_cam()
   else:civ_view_city=-1
+  update_civ_shift()
   if not s.dialogs.is_empty() or ultimatum>=0 or not s.decisions.is_empty() or not s.get("crisis_offer",{}).is_empty() or bool(s.get("prep_brief",false)):
    queue_redraw()
    return
-  if observing and tab<0 and not s.offer and s.won=="" and not looking and not drag and get_window().has_focus() and Rect2(0,0,1280,720).has_point(mouse):
-   var edge=Vector2(int(mouse.x>=1266)-int(mouse.x<=14),int(mouse.y>=706)-int(mouse.y<=14))
+  # 键盘方向键：HOI4 式自由平移镜头（地图界面随时可用，自动脱离跟随）。
+  var arrow=Vector2(int(Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_LEFT)),int(Input.is_key_pressed(KEY_DOWN))-int(Input.is_key_pressed(KEY_UP)))
+  if arrow!=Vector2.ZERO and not looking:
+   follow=false
+   cam+=arrow.normalized()*dt*(1240.0 if Input.is_key_pressed(KEY_SHIFT) else 720.0)/zoom
+  # HOI4 风格屏幕四周边缘滚屏：普通地图 / 选址 / Civ 6 城市视图下，鼠标贴近四边按深浅渐进加速（0.35×→1.0×，基础 720px/s，对角归一化）。
+  var edge_pan_active=false
+  var edge_ok=cfg_edge_pan and (tab<0 or civ_mode or placing) and not looking and not drag and not selecting and not s.offer and s.won=="" and get_window().has_focus() and Rect2(0,0,1280,720).has_point(mouse)
+  if edge_ok:
+   var edge=Vector2.ZERO
+   if mouse.x<=EDGE_MARGIN:
+    var fx=clampf(1.0-mouse.x/EDGE_MARGIN,0.0,1.0)
+    edge.x=-(0.35+0.65*fx*fx*(3.0-2.0*fx))
+   elif mouse.x>=1280.0-EDGE_MARGIN:
+    var fx2=clampf(1.0-(1280.0-mouse.x)/EDGE_MARGIN,0.0,1.0)
+    edge.x=0.35+0.65*fx2*fx2*(3.0-2.0*fx2)
+   if mouse.y<=EDGE_MARGIN:
+    var fy=clampf(1.0-mouse.y/EDGE_MARGIN,0.0,1.0)
+    edge.y=-(0.35+0.65*fy*fy*(3.0-2.0*fy))
+   elif mouse.y>=720.0-EDGE_MARGIN:
+    var fy2=clampf(1.0-(720.0-mouse.y)/EDGE_MARGIN,0.0,1.0)
+    edge.y=0.35+0.65*fy2*fy2*(3.0-2.0*fy2)
    if edge!=Vector2.ZERO:
+    edge_pan_active=true
     follow=false
-    cam+=edge.normalized()*dt*580/zoom
+    if edge.length()>1.0:edge=edge.normalized()
+    cam+=edge*dt*720.0/zoom
   # observing / placing / Civ 6 城市视图：WASD 平滑平移镜头（Civ 6 下不移动主角）。
   if ((observing or placing) and tab<0 or civ_mode) and not s.offer and s.won=="" and not looking:
    var pan=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).normalized()
@@ -1472,13 +1677,24 @@ func _process(dt):
    var dir=Vector2(int(Input.is_key_pressed(KEY_D))-int(Input.is_key_pressed(KEY_A)),int(Input.is_key_pressed(KEY_S))-int(Input.is_key_pressed(KEY_W))).normalized() if tab<0 and not observing else Vector2.ZERO
    if dir==Vector2.ZERO and last_hero!=Vector2.ZERO:player.dest=player.p
    last_hero=dir
+   # 普通地图：边缘滚屏 / 方向键解锁镜头后，持续按 WASD 操控主角超过 0.15s 自动回锁 follow=true 追随主角。
+   if tab<0 and not observing and dir!=Vector2.ZERO and not follow and not edge_pan_active:
+    wasd_relock+=dt
+    if wasd_relock>0.15:
+     follow=true
+     wasd_relock=0.0
+   else:wasd_relock=0.0
    rem+=minf(dt,.2)*PACE[pace]
    while rem>=.05 and s.won=="" and not s.offer and s.get("event","")=="" and s.get("story_offer",{}).is_empty() and s.get("crisis_offer",{}).is_empty() and not bool(s.get("prep_brief",false)) and s.decisions.is_empty() and s.dialogs.is_empty():
     rem-=.05
     if not observing and tab<0 and Input.is_key_pressed(KEY_SPACE) and not aiming:battle.normal(player.p.direction_to(world(mouse)))
     tick(.05,dir,not observing and Input.is_key_pressed(KEY_SHIFT))
   if follow:cam=smooth(player)
-  cam=cam.clamp(Vector2(220,136)/zoom,SIZE-Vector2(220,140)/zoom)
+  # 镜头东西向循环：X 轴按世界宽度首尾相连；Y 轴保持南北边界限制。
+  cam.x=fposmod(cam.x,SIZE.x)
+  var min_y=minf(136.0/zoom,SIZE.y*0.45)
+  var max_y=maxf(SIZE.y-140.0/zoom,SIZE.y*0.55)
+  cam.y=clampf(cam.y,min_y,max_y)
   battle.visuals=battle.visuals.filter(func(e):return s.t<e[4]+e[5])
   battle.reactions=battle.reactions.filter(func(e):return s.t<e[3]+1.35)
   battle.labels=battle.labels.filter(func(e):return s.t<e[3]+.82)
@@ -1611,9 +1827,9 @@ func deliberate(key,v):
    if not enlisted and court.hire(person):
     enlisted=true
     dossier=0
-  "capital":player.dest=s.cities[FREE_CITY].p;follow=true;tab=-1
+  "capital":auto_route_to(s.cities[FREE_CITY].p);follow=true;tab=-1
   "look":
-   if h!=null:focus(h.p)
+   if h!=null:focus_cam(h.p)
   "backcity":pick_city(-1)
   "nextcity":pick_city(1)
   "hprev":dossier=maxi(0,dossier-1)
@@ -1792,7 +2008,7 @@ func extra(key,v,c):
   var u=by_id.get(equip_id)
   if u==null or u.hp<=0:return true
   if key=="assist":
-   if not u.member and roster_army().size()>=FOLLOW_LIMIT:
+   if not u.member and roster_army().size()>=follow_limit(s.who):
     hint("随从部队已满")
     return true
    u.member=not u.member
@@ -1876,9 +2092,9 @@ func expansion(key,v,c):
    if towns.colonize(u):
     s.units.erase(u)
     rebuild_scan()
-    focus(u.p)
+    focus_cam(u.p)
     if player.p.distance_to(u.p)<80:player.dest=u.p
-  elif key=="find_wagon":focus(u.p)
+  elif key=="find_wagon":focus_cam(u.p)
   elif key=="survey":survey(u)
   else:u.order=1 if u.order==0 else 0
   return true
@@ -1931,7 +2147,7 @@ func modes(key,c):
   var j=int(key.substr(6))
   var rid=int(s.get("news_id",0))-(news_offset+j)
   var pd=s.get("feed_pos",{}).get(str(rid),null)
-  if typeof(pd)==TYPE_ARRAY and pd.size()>=2:focus(Vector2(pd[0],pd[1]));hint("已定位世界消息事发地点")
+  if typeof(pd)==TYPE_ARRAY and pd.size()>=2:focus_cam(Vector2(pd[0],pd[1]));hint("已定位世界消息事发地点")
   return true
  if key.begins_with("cr_"):return _crisis_command(key)
  if key.begins_with("squad_save"):
@@ -1959,7 +2175,7 @@ func modes(key,c):
     if ci.f==s.who and ci.hp>0 and s.t-float(ci.get("attack_at",-999.0))<=15.0:
      var lf=15.0-(s.t-float(ci.attack_at))
      if lf<best:best=lf;target=ci.idx
-   if target>=0:focus(s.cities[target].p);hint("已定位 "+CAPS[target]+" · 正在遇袭")
+   if target>=0:focus_cam(s.cities[target].p);hint("已定位 "+CAPS[target]+" · 正在遇袭")
    return true
   "loom":
    if crises.use_loom():chime(1)
@@ -1975,7 +2191,7 @@ func modes(key,c):
     var pos=crises.bounty_pos(slot)
     bounty_pin=pos
     bounty_pin_until=s.t+20.0
-    focus(pos)
+    focus_cam(pos)
     hint("已定位悬赏目标："+str(slot.get("desc","")))
    return true
   "endless_final":
@@ -2074,7 +2290,7 @@ func commerce_action(key,c):
      u.hp=0
      s.units.erase(u)
      rebuild_scan()
-    elif key=="find_merchant" and u!=null:focus(u.p)
+    elif key=="find_merchant" and u!=null:focus_cam(u.p)
     elif key.begins_with("route_to_") and u!=null:
      var dest=s.cities[int(key.get_slice("_",2))]
      if trade.depart(u,dest):hint("已开通往返"+CAPS[dest.idx]+"的商路")
@@ -2088,7 +2304,7 @@ func escort_hire(c):
  if c==null or c.build[5]<1:
   hint("需要兵营才能随行雇佣")
   return
- if roster_army().size()>=FOLLOW_LIMIT:
+ if roster_army().size()>=follow_limit(s.who):
   hint("随从部队已满")
   return
  var recruit=hire_guard(c,true)
@@ -2126,12 +2342,20 @@ func macro_action(key,c):
      teardown=-1
      tab=27
   return true
+ if key.begins_with("tech_era:"):
+  tech_scroll_x=tech_era_scroll(int(key.get_slice(":",1)))
+  tech_era=clampi(int(key.get_slice(":",1)),0,4)
+  return true
  if key.begins_with("tech_start:"):
   tech_tree.start(s.who,key.get_slice(":",1))
   return true
  if key=="tech_scholar":sponsor_auto(ruin_id);return true
  if key=="tech_inspect":ruin_back=32;tab=12;return true
  if key=="back_tech":ruin_back=-1;open(32);return true
+ if key=="focus_cancel":focus_tree.cancel(s.who);return true
+ if key.begins_with("focus_start:"):
+  focus_tree.start(s.who,key.get_slice(":",1))
+  return true
  if key=="army_tab0" or key=="army_tab1":
   army_tab=0 if key=="army_tab0" else 1
   return true
@@ -2205,6 +2429,10 @@ func desk_action(key,c):
   "science":
    # 科研不再经过选城页：直接打开全局科技树。
    open(32)
+  "focus":
+   # 左侧「国策」→ HOI4 长程国策树宽抽屉。
+   focus_scroll=Vector2.ZERO
+   open(34)
   "next":desk_page+=1
   "prev":desk_page=maxi(0,desk_page-1)
   "visit":
@@ -2277,7 +2505,7 @@ func _crisis_command(key):
  if tail=="back":world_page=1;crisis_focus=0;return true
  if tail.begins_with("go"):
   var gi=int(tail.substr(2))
-  focus(crises.crisis_pos(gi))
+  focus_cam(crises.crisis_pos(gi))
   return true
  if tail.begins_with("view"):
   var vi=int(tail.substr(4))

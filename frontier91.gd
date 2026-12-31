@@ -206,8 +206,9 @@ func defense(u):
  var points=u.get("defense",0)
  if u.kind=="army":points+=10 if u.job==0 else 5
  # 军阵操典（mil_2）：本国部队防御 +10。
- if u.kind=="army" and u.f>=0 and u.f<8:points+=g.tech_tree.defense_bonus(u.f)
- if u.kind in ["hero","ruler"]:points+=10
+ if u.kind=="army" and u.f>=0 and u.f<8:points+=g.tech_tree.defense_bonus(u.f)+g.focus_tree.army_def_bonus(u.f)
+ # 领导者无双强化：主角与七国执政神基础防御 +18（原 +10 → +28）。
+ if u.kind in ["hero","ruler"]:points+=28
  if u.gear[1] in [1,5]:points+=27
  if u.gear[1]==14:points+=42+6*int(s.get("wf_rank",0))
  # 至冬 · 北国冰钢兵工厂：全军基础防御 +18
@@ -245,6 +246,8 @@ func contact(u,v,n):
    v.next_guard=s.t+.5
 func grant(u,n):
  if u.kind!="army" or u.hp<=0:return
+ # 老兵教导团（mil_5）：老兵经验获取 +20%。
+ if u.f>=0 and u.f<8 and g.get("tech_tree")!=null:n=roundi(float(n)*g.tech_tree.xp_mult(u.f))
  u.xp+=n
  var lv=u.get("level",1)
  while lv<8 and u.xp>=15*lv:

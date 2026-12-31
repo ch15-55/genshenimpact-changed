@@ -825,7 +825,8 @@ func _liyue_sky():
  if boss==null:return
  if s.t<float(s.get("liyue_sky_at",0.0)):return
  s.liyue_sky_at=s.t+25.0
- var src={id=g.player.uid,f=s.who}
+ # field() 需要 uid 与 p：以玩家为施法源（字典 source 同时携带 uid / id / p，避免读 u.uid 报错）。
+ var src={id=g.player.uid,uid=g.player.uid,f=s.who,p=g.player.p}
  g.battle.field(src,boss.p,150.0,"sky",0.9,0.9,260.0,1)
  g.note("群玉阁天降 · 岩枪支援轰击战场！",false,true,boss.p)
 
