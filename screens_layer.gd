@@ -1225,7 +1225,7 @@ func equipment():
   button("wear"+str(j),ITEMS[j]+" ×"+str(s.bag[j]),336+i*122,386,116,34,s.bag[j]>0,false,12)
  pill("西风两件 · 移速 ×1.3" if wild.set_bonus(u) else "西风两件可加速 30%",938,403,JADE if wild.set_bonus(u) else DIM,11,2)
  # 6 套圣遗物套装：一键装备 / 卸下，悬停查看整套效果
- card(328,430,622,106,"paper_soft")
+ card(328,430,622,102,"paper_soft")
  txt("圣遗物套装  ·  整套生效（点击装备 / 卸下）",342,447,12,GOLD)
  txt("已解锁 %d / 6"%s.get("relic_sets",[]).size(),936,447,11,DIM,2)
  for i in progression.RELICS.size():
@@ -1235,14 +1235,14 @@ func equipment():
   var col=i%3
   var row=floori(i/3.0)
   var rx=336+col*202
-  var ry=456+row*36
+  var ry=452+row*34
   button("relic_equip"+str(i),("◆ " if active else "")+"%s · %s"%[str(rel.name),str(rel.tag)],rx,ry,196,30,active,false,12,not unlocked)
   var rows2=[str(rel.desc)]
   if active:rows2.append("当前已装备 · 点击卸下")
   elif unlocked:rows2.append("已解锁 · 点击装备")
   else:rows2.append("未解锁 · 可在结晶工坊用 %d 结晶定向兑换"%progression.RELIC_COST)
   inspect_number(Rect2(rx,ry,196,30),str(rel.name)+"（%s）"%str(rel.tag),rows2)
- txt("防御 %d  ·  元素箭与战马在编队中分配  ·  星辉来自击败敌人 / 清剿 / 悬赏 / 危机 / 遗迹与启示之花"%wild.defense(u),331,551,11,DIM)
+ txt("防御 %d  ·  元素箭与战马在编队中分配  ·  星辉来自击败敌人 / 清剿 / 悬赏 / 危机 / 遗迹与启示之花"%wild.defense(u),331,545,11,DIM)
 
 func outfit(team,nearby=false):
  if team.is_empty():
@@ -1953,8 +1953,8 @@ func world_panel():
  txt("天理苏醒节奏 ×%.2f · 约第 %d 日进入终局"%[float(s.get("awaken_factor",1.0)),ceili(story.awaken_limit()/DAY)],132,374,13,GOLD)
  txt("清剿传送门、封印天钉、归还古龙大权可降低侵蚀。",132,396,12,DIM)
  txt("侵蚀越高，终局越可能面对「深渊大潮 + 四执政」夹击。",132,414,12,DIM)
- var nl=wrap_px("按 Esc 关闭 · 顶部切换「七国危机」查看并发危机与驰援。",296,12)
- for li in mini(2,nl.size()):txt(nl[li],132,444+li*16,12,DIM)
+ txt("按 Esc 关闭 · 顶部切换「七国危机」",132,444,12,DIM)
+ txt("在「七国危机」中查看并发危机与驰援。",132,462,12,DIM)
  if bool(s.get("endless",false)) and int(s.era)==3 and not bool(s.get("endless_final",false)):
   button("endless_final","迎接终局（无尽模式）",132,492,230,34,false,true,13)
   inspect_number(Rect2(132,492,230,34),"无尽模式 · 迎接终局",["关闭天理倒计时后不会自动进入终幕；点击后立刻推进至第 4 幕并开始终局决战。"])
@@ -2008,8 +2008,8 @@ func crisis_list_body():
   button("cr_tp"+str(i),"传送",614,y+11,60,28,false,anchor_on(s.cities[i]),12)
   inspect_number(Rect2(614,y+11,60,28),"锚点传送",["一键传送至该国首都（需已解锁传送锚点并在冷却外）。"])
   button("cr_view"+str(i),"查看",680,y+11,62,28,false,st==1,12)
- var hl=wrap_px("「定位」聚焦事发地，「传送」直达已解锁锚点首都，「查看」可净化 / 治水 / 粉碎神座 / 净化世界树 / 派援军。",600,11)
- for li in mini(2,hl.size()):txt(hl[li],442,624+li*16,11,DIM,1)
+ txt("「定位」聚焦事发地 ·「传送」直达已解锁锚点首都",442,620,11,DIM,1)
+ txt("「查看」可净化 / 治水 / 粉碎神座 / 净化世界树 / 派援军",442,636,11,DIM,1)
 
 func crisis_detail_body():
  var i=clampi(crisis_focus,0,5)
