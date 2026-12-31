@@ -41,6 +41,15 @@ const CIV_TOP=Rect2(380,56,500,44)
 const CIV_BOTTOM=Rect2(108,556,796,152)
 const CIV_RIGHT=Rect2(922,54,350,654)
 
+# ---- Wave 0 渲染精度升级契约：共享画质状态、像素升精常量与节点引用 ----
+const PX_SCALE=3
+
+var cfg_quality=1          # 0 标准像素 / 1 精致 HD-2D（持久化 settings.cfg）
+var fog_sprite=Sprite2D.new()
+var hd_tex={}              # 缓存升级后的贴图：heroes/troops/enemies/palace/sigils/fauna/wild/tiles/small/sprites/portraits
+var fx_particles=[]        # 战斗像素粒子池（由 render_layer.gd 驱动）
+var ysort_buf=[]           # Y-Sort 复用缓冲，避免每帧分配
+
 var font=SystemFont.new()
 
 var titlefont=SystemFont.new()
@@ -443,6 +452,9 @@ func ui_ready():
  hover_t.clear()
  press_at.clear()
  ui["glass"]=_sb_flat(C_GLASS,C_GOLD_LINE,1,10,8,Color(0,0,0,0.42),Vector2(0,3))
+ # Wave 0：世界浮标与精致血条复用的深海磨砂玻璃胶囊（圆角 6px + 1px 淡金边 + 柔和阴影；tag_pill_hi 为强调态）
+ ui["tag_pill"]=_sb_flat(Color("081c26e8"),Color("b99c6278"),1,6,4,Color(0,0,0,0.35),Vector2(0,2))
+ ui["tag_pill_hi"]=_sb_flat(Color("0a232ef0"),Color("e0ba6cb0"),1,6,4,Color(0,0,0,0.35),Vector2(0,2))
  # 统一抽屉：深海青墨磨砂玻璃 + 淡鎏金描边 + 柔和右侧阴影
  ui["drawer"]=_sb_flat(Color("0a222df2"),Color("d8b46a8c"),1,10,14,Color(0,0,0,0.42),Vector2(6,2))
  # 抽屉顶栏：深青标题栏，上圆角 9px 下直角 + 2px 鎏金底线
@@ -791,3 +803,37 @@ func update_shake():
   return
  var amp=shake_power*clampf((shake_until-time)/0.16,0.0,1.0)
  shake_vec=Vector2(randf_range(-amp,amp),randf_range(-amp,amp))
+
+# ============================ Wave 0：渲染精度升级契约（共享纹理转换工具与 Wave 1 占位） ============================
+# 纯图像转换：只走 Image 的 CPU 侧处理并在 headless 下安全运行（返回带 Mipmap 的 ImageTexture）。
+# 先 duplicate() 再处理：get_image() 可能返回源贴图共享的 Image，直接改写会污染原图缓存。
+func make_mip_tex(src:Texture2D) -> Texture2D:
+ if src==null:return null
+ var raw=src.get_image()
+ if raw==null:return src
+ var img:Image=raw.duplicate() as Image
+ if img.is_compressed():img.decompress()
+ img.convert(Image.FORMAT_RGBA8)
+ img.generate_mipmaps()
+ return ImageTexture.create_from_image(img)
+
+# 像素升精：先用 NEAREST 放大 scale_i 倍保留清晰像素方块，再生成 Mipmap；缩小时仅 1/PX_SCALE 像素边缘
+# 享受硬件 Mipmap/双线性抗锯齿，等价于零开销 Sharp-Bilinear 像素过滤。
+func make_sharp_pixel_tex(src:Texture2D,scale_i:int=PX_SCALE) -> Texture2D:
+ if src==null:return null
+ var raw=src.get_image()
+ if raw==null:return src
+ var img:Image=raw.duplicate() as Image
+ if img.is_compressed():img.decompress()
+ img.convert(Image.FORMAT_RGBA8)
+ scale_i=maxi(scale_i,1)
+ img.resize(img.get_width()*scale_i,img.get_height()*scale_i,Image.INTERPOLATE_NEAREST)
+ img.generate_mipmaps()
+ return ImageTexture.create_from_image(img)
+
+# 以下三个空壳占位供 Wave 1 Worker B 在 render_layer.gd 中覆盖实现，确保其他 Worker 独立检查不报未定义。
+func prepare_hd_textures():pass
+
+func world_atmosphere():pass
+
+func spawn_pixel_burst(_p,_col,_count=10,_speed=55.0):pass

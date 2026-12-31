@@ -13,6 +13,7 @@ func load_settings():
   cfg_sfx=clampf(float(cf.get_value("audio","sfx",cfg_sfx)),0.0,1.0)
   cfg_fullscreen=bool(cf.get_value("video","fullscreen",cfg_fullscreen))
   cfg_res=int(cf.get_value("video","resolution",cfg_res))
+  cfg_quality=clampi(int(cf.get_value("video","quality",cfg_quality)),0,1)
   cfg_shake=bool(cf.get_value("video","shake",cfg_shake))
  cfg_res=clampi(cfg_res,0,RESOLUTIONS.size()-1)
  apply_settings()
@@ -23,6 +24,7 @@ func save_settings():
  cf.set_value("audio","sfx",cfg_sfx)
  cf.set_value("video","fullscreen",cfg_fullscreen)
  cf.set_value("video","resolution",cfg_res)
+ cf.set_value("video","quality",cfg_quality)
  cf.set_value("video","shake",cfg_shake)
  cf.save(SETTINGS_PATH)
 
@@ -72,12 +74,50 @@ func build_shore():
  shore.material.set_shader_parameter("nav",ImageTexture.create_from_image(mask))
  add_child(shore)
 
+func build_fog():
+ # 战争迷雾精灵：z=-1 位于海岸地形（shore，z=-2）之上、主节点绘制的角色 / 城镇 / HUD 之下；全屏列国全图时隐藏。
+ fog_sprite.centered=false
+ fog_sprite.z_index=-1
+ fog_sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+ # 标题阶段尚未开局，sight 视野纹理为空；进入战局后在 _draw() 首帧绑定 sight.texture()。
+ if sight.tex!=null:fog_sprite.texture=sight.texture()
+ fog_sprite.visible=false
+ # headless 无渲染设备，跳过着色器挂载避免 shader 报错；有设备时启用像素抖动云雾着色器。
+ if DisplayServer.get_name()!="headless" and ResourceLoader.exists("res://fog.gdshader"):
+  var shader=load("res://fog.gdshader")
+  if shader!=null:
+   var mat=ShaderMaterial.new()
+   mat.shader=shader
+   mat.set_shader_parameter("detail_level",float(cfg_quality))
+   mat.set_shader_parameter("elapsed_time",time)
+   if fog_sprite.texture!=null:mat.set_shader_parameter("veil_tex",fog_sprite.texture)
+   fog_sprite.material=mat
+ add_child(fog_sprite)
+
+func sync_fog():
+ # 迷雾精灵与 shore 共用世界投影：每帧同步贴图、位置与着色器参数（_draw 内调用，不单独排队重绘）。
+ fog_sprite.visible=(screen=="map" and tab!=6)
+ if not fog_sprite.visible:return
+ var vt=sight.texture() if sight.tex!=null else null
+ if vt!=null and fog_sprite.texture!=vt:fog_sprite.texture=vt
+ fog_sprite.position=point(Vector2.ZERO)
+ if fog_sprite.texture!=null:fog_sprite.scale=SIZE*zoom/fog_sprite.texture.get_size()
+ if fog_sprite.material is ShaderMaterial:
+  var mat=fog_sprite.material as ShaderMaterial
+  if vt!=null:mat.set_shader_parameter("veil_tex",vt)
+  mat.set_shader_parameter("elapsed_time",time)
+  mat.set_shader_parameter("detail_level",float(cfg_quality))
+
 func _ready():
  setup()
  load_settings()
  ui_ready()
  prepare_sheets()
+ prepare_hd_textures()
  build_shore()
+ # 标题封面启用 Mipmap：1080p/2K 缩小时保持细腻，避免像素闪烁。
+ dawn=make_mip_tex(dawn)
+ build_fog()
  road_cache()
  for slot in 4:
   var player=AudioStreamPlayer.new()
@@ -86,6 +126,11 @@ func _ready():
  font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","SimHei"])
  titlefont.font_names=PackedStringArray(["Noto Serif SC","STZhongsong","SimSun","Microsoft YaHei"])
  titlefont.font_weight=750
+ # 字体清晰度：灰度抗锯齿 + 自动亚像素定位 + 轻微 Hinting，各分辨率缩放下中文保持锐利。
+ for ft in [font,titlefont]:
+  ft.antialiasing=TextServer.FONT_ANTIALIASING_GRAY
+  ft.subpixel_positioning=TextServer.SUBPIXEL_POSITIONING_AUTO
+  ft.hinting=TextServer.HINTING_LIGHT
  add_child(music)
  get_tree().auto_accept_quit=false
 
@@ -377,6 +422,12 @@ func _draw():
  tip_title=""
  tip_rows=[]
  shore.visible=screen=="map"
+ sync_fog()
+ # 精细地形着色器的动态参数：与画质档位（0 标准 / 1 精致）及全局时间同步；magnification 由 map_draw 每帧刷新。
+ if screen=="map" and shore.material is ShaderMaterial:
+  var shore_mat=shore.material as ShaderMaterial
+  shore_mat.set_shader_parameter("elapsed_time",time)
+  shore_mat.set_shader_parameter("detail_level",float(cfg_quality))
  var mode=0
  if ultimatum<0 and screen=="map" and tab==-1 and not s.offer and s.won=="" and not group_ids.is_empty() and not aiming and mouse.y>62 and mouse.y<608 and not news_rect().has_point(mouse):
   mode=command_target(world(mouse)).type
@@ -406,6 +457,8 @@ func _draw():
   cover()
   return
  map_draw()
+ # 世界大气层（暗角 / 七国生态微粒 / 时代色调）仅覆盖游戏世界，位于 HUD、抽屉与城市面板之下。
+ world_atmosphere()
  if s.get("event","")!="":
   hot.clear()
   box(0,0,1280,720,Color(0.02,0.06,0.09,0.62))
@@ -604,6 +657,11 @@ func command(key):
    cfg_shake=not cfg_shake
    save_settings()
    hint("镜头震动：" + ("开" if cfg_shake else "关"))
+   return
+  "quality":
+   cfg_quality=1-cfg_quality
+   save_settings()
+   hint("画质模式：" + ("精致 HD-2D" if cfg_quality == 1 else "标准像素"))
    return
   "endless_continue":
    if bool(s.get("endless",false)) and s.won!="":
