@@ -480,7 +480,12 @@ func _draw():
  elif paused:tag("已暂停    P",Vector2(640,89),GOLD,16)
  paper_mode=false
  if tab<0 and not tip_title:soil_tip()
- if show_for>0 and tab not in [6,7,30,31] and s.won=="" and not s.offer:toast_bar(flash,120 if (tab>=0 and panel_style(tab)=="civ_city") else 593)
+ if show_for>0 and tab not in [6,7,30,31] and s.won=="" and not s.offer:
+  # 提示条避让常驻信息区：Civ 6 城市视图放到顶栏下方(y=120)；观察模式选中城市详报条时放到详报条上方(y=536)。
+  var toast_y=593
+  if tab>=0 and panel_style(tab)=="civ_city":toast_y=120
+  elif tab<0 and observing and watching>=0:toast_y=536
+  toast_bar(flash,toast_y)
  if not s.offer and s.won=="":draw_details()
  if aiming:aim_overlay()
  if tab<0:track_pointer()
